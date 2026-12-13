@@ -133,7 +133,7 @@ function decodeconst(e::ExportEnv, d)
 end
 
 function decodeexpr(e::ExportEnv, r)
-    if haskey(r, "app")
+    return if haskey(r, "app")
         d = r["app"]
         Node(App, term(e, d["fn"]), term(e, d["arg"]))
     elseif haskey(r, "const")
@@ -155,7 +155,7 @@ function decodeliteral(e::ExportEnv, r)
 end
 
 function decodeotherexpr(e::ExportEnv, r)
-    if haskey(r, "bvar")
+    return if haskey(r, "bvar")
         Node(Bound, nat(r["bvar"]))
     elseif haskey(r, "sort")
         Node(SortTerm, level(e, r["sort"]))
@@ -203,7 +203,7 @@ function addnamerecord!(e::ExportEnv, r)
 end
 
 function record!(f, e, r)
-    if haskey(r, "ie")
+    return if haskey(r, "ie")
         addnode!(e, r["ie"], decodeexpr(e, r))
     elseif haskey(r, "in")
         addnamerecord!(e, r)
@@ -232,7 +232,7 @@ function located(err, line::Int)
         return Verdict(err.code, "line $line: $(err.message)")
     end
     if err isa Union{KeyError, ArgumentError, TypeError, InexactError, BoundsError}
-        return Verdict(1, "line $line: malformed export ($(sprint(showerror,err)))")
+        return Verdict(1, "line $line: malformed export ($(sprint(showerror, err)))")
     end
     return err
 end
@@ -274,14 +274,14 @@ const BLOCK_PAD = 64
 # Read into buf[have+1:end-BLOCK_PAD] and return the byte count, zero at the end.
 function fillblock!(io::IO, buf::Vector{UInt8}, have::Int)::Int
     room = length(buf) - BLOCK_PAD - have
-    GC.@preserve buf begin
+    return GC.@preserve buf begin
         readbytes!(io, unsafe_wrap(Vector{UInt8}, pointer(buf, have + 1), room), room)
     end
 end
 
 # The position of the first newline at or after `start`, or zero.
 function findnewline(buf::Vector{UInt8}, start::Int)::Int
-    GC.@preserve buf begin
+    return GC.@preserve buf begin
         ptr = pointer(buf, start)
         found = ccall(:memchr, Ptr{UInt8}, (Ptr{UInt8}, Cint, Csize_t), ptr, 10, length(buf) - start + 1)
         found == C_NULL ? 0 : start + Int(found - ptr)
@@ -337,10 +337,11 @@ function importblocks!(f::F, e::ExportEnv, io::IO, line::Int) where {F}
         have = total - last
         shifttail!(buf, last, have)
     end
+    return
 end
 
 function readheader!(io::IO)
-    try
+    return try
         header = exportobject(readjson(readline(io)))
         meta = exportobject(header["meta"])
         format = exportobject(meta["format"])

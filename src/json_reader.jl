@@ -32,6 +32,7 @@ function jsonspace!(c)
     while jsonpeek(c) in (0x20, 0x09, 0x0d, 0x0a)
         c.i += 1
     end
+    return
 end
 
 function jsonerror(c, message)
@@ -68,7 +69,7 @@ function jsonunicode!(io, c)
         if !(0xdc00 <= low <= 0xdfff)
             jsonerror(c, "invalid low surrogate")
         end
-        value = 0x10000 + (value - 0xd800) * 1024 + (low - 0xdc00)
+        value = 0x00010000 + (value - 0xd800) * 1024 + (low - 0xdc00)
     elseif 0xdc00 <= value <= 0xdfff
         jsonerror(c, "unpaired low surrogate")
     end
@@ -92,81 +93,81 @@ end
 
 # Reuse known unescaped object keys; other keys are still decoded as JSON strings.
 const JSON_SCHEMA_KEYS =
-    let keys = (
-            "meta",
-            "format",
-            "version",
-            "ie",
-            "in",
-            "il",
-            "str",
-            "num",
-            "pre",
-            "i",
-            "succ",
-            "param",
-            "max",
-            "imax",
-            "app",
-            "arg",
-            "fn",
-            "const",
-            "name",
-            "us",
-            "forallE",
-            "lam",
-            "binderInfo",
-            "body",
-            "type",
-            "bvar",
-            "sort",
-            "letE",
-            "value",
-            "proj",
-            "typeName",
-            "idx",
-            "struct",
-            "natVal",
-            "strVal",
-            "mdata",
-            "expr",
-            "def",
-            "thm",
-            "axiom",
-            "opaque",
-            "inductive",
-            "quot",
-            "all",
-            "levelParams",
-            "safety",
-            "isUnsafe",
-            "hints",
-            "regular",
-            "types",
-            "ctors",
-            "recs",
-            "numParams",
-            "numIndices",
-            "numMotives",
-            "numMinors",
-            "numFields",
-            "numNested",
-            "isRec",
-            "isReflexive",
-            "induct",
-            "cidx",
-            "rules",
-            "ctor",
-            "nfields",
-            "rhs",
-            "kind",
-            "mk",
-            "lift",
-            "ind",
-            "k",
-        )
-        Dict(key => key for key in keys)
-    end
+let keys = (
+        "meta",
+        "format",
+        "version",
+        "ie",
+        "in",
+        "il",
+        "str",
+        "num",
+        "pre",
+        "i",
+        "succ",
+        "param",
+        "max",
+        "imax",
+        "app",
+        "arg",
+        "fn",
+        "const",
+        "name",
+        "us",
+        "forallE",
+        "lam",
+        "binderInfo",
+        "body",
+        "type",
+        "bvar",
+        "sort",
+        "letE",
+        "value",
+        "proj",
+        "typeName",
+        "idx",
+        "struct",
+        "natVal",
+        "strVal",
+        "mdata",
+        "expr",
+        "def",
+        "thm",
+        "axiom",
+        "opaque",
+        "inductive",
+        "quot",
+        "all",
+        "levelParams",
+        "safety",
+        "isUnsafe",
+        "hints",
+        "regular",
+        "types",
+        "ctors",
+        "recs",
+        "numParams",
+        "numIndices",
+        "numMotives",
+        "numMinors",
+        "numFields",
+        "numNested",
+        "isRec",
+        "isReflexive",
+        "induct",
+        "cidx",
+        "rules",
+        "ctor",
+        "nfields",
+        "rhs",
+        "kind",
+        "mk",
+        "lift",
+        "ind",
+        "k",
+    )
+    Dict(key => key for key in keys)
+end
 
 function rawjsonstring(c, start, ::Val{Key})::String where {Key}
     text = SubString(c.text, start, prevind(c.text, c.i))
@@ -237,6 +238,7 @@ function jsondigits!(c)
     while jsondigit(c)
         c.i += 1
     end
+    return
 end
 
 # The low machine word of the unsigned mantissa; wide integers are reparsed.
@@ -325,6 +327,7 @@ function jsonobject!(c, depth)
         jsonexpect!(c, ',')
         jsonspace!(c)
     end
+    return
 end
 
 function jsonarray!(c, depth)
@@ -341,6 +344,7 @@ function jsonarray!(c, depth)
         end
         jsonexpect!(c, ',')
     end
+    return
 end
 
 function jsonliteral!(c, byte)

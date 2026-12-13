@@ -54,6 +54,7 @@ function allocationrows(src, rate)
     for ((file, line, type), (bytes, count)) in Iterators.take(sort!(collect(rows); by = last, rev = true), 30)
         println(bytes, '\t', count, '\t', type, '\t', file, ':', line)
     end
+    return
 end
 
 function allocations(path, typename = nothing)
@@ -90,13 +91,13 @@ function declarationreport(env, samples)
     sort!(samples; by = first, rev = true)
     println("CPU seconds\tallocated bytes\tdeclaration")
     for (ticks, bytes, id) in Iterators.take(samples, 30)
-        println(ticks / 1e6, '\t', bytes, '\t', Lean.qualified(env, id))
+        println(ticks / 1.0e6, '\t', bytes, '\t', Lean.qualified(env, id))
     end
     return println(
         "total CPU seconds inside ",
         length(samples),
         " declaration groups = ",
-        sum(first, samples; init = Int64(0)) / 1e6,
+        sum(first, samples; init = Int64(0)) / 1.0e6,
     )
 end
 
@@ -135,5 +136,5 @@ run(mode, path)
 GC.gc()
 start_cpu = ccall(:clock, Clong, ())
 @time @profile run(mode, path)
-println("sampled process CPU seconds = ", (ccall(:clock, Clong, ()) - start_cpu) / 1e6)
+println("sampled process CPU seconds = ", (ccall(:clock, Clong, ()) - start_cpu) / 1.0e6)
 Profile.print(; format = :flat, sortedby = :count, mincount = 3)

@@ -332,7 +332,7 @@ function defeqbinders(e::ExportEnv, t::Value, s::Value)::Bool
         e.depth += 1
         t, s = enter(e, t, x), enter(e, s, x)
     end
-    @defeq(e, t, s)
+    return @defeq(e, t, s)
 end
 bothbinders(e::ExportEnv, t::Value, s::Value)::Bool = isbinder(e, t) && isbinder(e, s) && rec(e, t).pi == rec(e, s).pi
 function samebinderbodies(e::ExportEnv, rt::Rec, rs::Rec)::Bool
@@ -428,8 +428,8 @@ end
 function positivelevel(e::ExportEnv, id::Int32)::Bool
     n = e.universes.nodes[id]
     return n.tag == LSucc ||
-           (n.tag == LMax && (positivelevel(e, n.a) || positivelevel(e, n.b))) ||
-           (n.tag == LIMax && positivelevel(e, n.b))
+        (n.tag == LMax && (positivelevel(e, n.a) || positivelevel(e, n.b))) ||
+        (n.tag == LIMax && positivelevel(e, n.b))
 end
 function proofirrelevant(e::ExportEnv, t::Value, s::Value)::Int
     tt = valuetype(e, t)
@@ -752,8 +752,8 @@ end
 function zerolevel(e::ExportEnv, id::Int32)::Bool
     n = e.universes.nodes[id]
     return n.tag == LZero ||
-           (n.tag == LMax && zerolevel(e, n.a) && zerolevel(e, n.b)) ||
-           (n.tag == LIMax && zerolevel(e, n.b))
+        (n.tag == LMax && zerolevel(e, n.a) && zerolevel(e, n.b)) ||
+        (n.tag == LIMax && zerolevel(e, n.b))
 end
 
 function natpred(e::ExportEnv, v::Value, r::Rec)::Value
@@ -816,6 +816,7 @@ function lazydeltain(e::ExportEnv, t::Value, s::Value, roots::Tuple{Value, Value
             return settled(q, t, s)
         end
     end
+    return
 end
 function deltastep(e::ExportEnv, t::Value, s::Value, pt::Value, ps::Value, roots::Tuple{Value, Value})
     ht, hs = deltaheight(e, t), deltaheight(e, s)
@@ -828,15 +829,15 @@ function deltastep(e::ExportEnv, t::Value, s::Value, pt::Value, ps::Value, roots
     return deltaadvance(e, t, s, pt, ps, ht, hs, roots)
 end
 function deltaadvance(
-    e::ExportEnv,
-    t::Value,
-    s::Value,
-    pt::Value,
-    ps::Value,
-    ht::Int,
-    hs::Int,
-    roots::Tuple{Value, Value},
-)
+        e::ExportEnv,
+        t::Value,
+        s::Value,
+        pt::Value,
+        ps::Value,
+        ht::Int,
+        hs::Int,
+        roots::Tuple{Value, Value},
+    )
     if ht > hs
         pt, t = pastform(t, ht, pt), unfoldcore(e, t)
         return UNFOLDED, t, s, pt, ps
@@ -952,8 +953,8 @@ function unitlike(e::ExportEnv, t::Value, s::Value)::Bool
     if !(structlike(st) && st.nfields == 0)
         return false
     end
-    @defeq(e, tt, valuetype(e, s))
+    return @defeq(e, tt, valuetype(e, s))
 end
 function compareval(e::ExportEnv, a::Value, b::Value, _ = 0)
-    @defeq(e, a, b)
+    return @defeq(e, a, b)
 end
