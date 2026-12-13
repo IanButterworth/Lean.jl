@@ -60,7 +60,7 @@ static int execute(struct request *r) {
     return ok ? 0 : 1;
 }
 
-static void *serve(void *unused) {
+static _Noreturn void *serve(void *unused) {
     (void)unused;
     lean_object *init = initialize_JuliaLean(1);
     lean_io_mark_end_initialization();
