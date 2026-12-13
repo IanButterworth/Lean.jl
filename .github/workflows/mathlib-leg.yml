@@ -1,27 +1,22 @@
-name: Mathlib build segment
+name: Same-runner clean build pair
 on:
   workflow_call:
     inputs:
-      mode: {required: true, type: string}
-      leg: {required: true, type: number}
-    outputs:
-      resume:
-        value: ${{ jobs.build.outputs.resume }}
+      first: {required: true, type: string}
+      second: {required: true, type: string}
 permissions:
   contents: read
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
-    outputs:
-      resume: ${{ steps.run.outputs.resume }}
     env:
       MATHLIB_NO_CACHE_ON_UPDATE: '1'
       LAKE_ARTIFACT_CACHE: 'false'
       LAKE_NO_CACHE: 'true'
       LEAN_NUM_THREADS: '4'
-      MODE: ${{ inputs.mode }}
-      LEG: ${{ inputs.leg }}
+      FIRST: ${{ inputs.first }}
+      SECOND: ${{ inputs.second }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -60,24 +55,22 @@ jobs:
           (cd .lake/packages/proofwidgets && lake build widgetJsAll)
           test -z "$(find . -name '*.olean' -path '*/build/*' -print -quit)"
           df -h .
-          echo "PREV=$((LEG-1))" >> "$GITHUB_ENV"
+          cp -a . ../pristine
       - name: Prepare Julia package and driver outside the timed region
         run: |
           time julia --startup-file=no --project=. -e 'using Lean; Lean.checkbuildcmd(Lean.Project("mathlib"), ("Mathlib",), "unused")'
-      - uses: actions/download-artifact@v4
-        if: inputs.leg > 1
-        with:
-          name: checkpoint-${{ inputs.mode }}-${{ env.PREV }}
-      - name: Continue only from our own earlier segment
-        if: inputs.leg > 1
+      - name: First clean build (${{ inputs.first }})
+        run: python3 -u bench/mathlib.py "$FIRST"
+      - name: Switch to the identical unbuilt checkout at the same path
         run: |
-          tar -I zstd -xf checkpoint.tar.zst -C mathlib
-          rm checkpoint.tar.zst
-      - name: Build the entire library and measure process-tree memory
-        id: run
+          mv mathlib completed
+          mv pristine mathlib
+          df -h .
+      - name: Second clean build (${{ inputs.second }})
+        run: python3 -u bench/mathlib.py "$SECOND"
+      - name: Validate and compare
         shell: bash
-        run: |
-          python3 -u bench/mathlib.py "$MODE" "$LEG"
+        run: python3 bench/mathlib.py compare | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Record final diagnostics
         if: always()
         run: |
@@ -88,20 +81,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: metrics-${{ inputs.mode }}-${{ inputs.leg }}
+          name: metrics-${{ inputs.first }}-first
           path: results/
           retention-days: 7
-      - name: Save unfinished clean build within this run only
-        if: steps.run.outputs.resume == 'yes'
-        shell: bash
-        run: |
-          cd mathlib
-          find .lake -type d -name build -path '*.lake/build' -prune -print0 |
-            tar -I 'zstd -T2 -2' -cf ../checkpoint.tar.zst --null -T -
-      - uses: actions/upload-artifact@v4
-        if: steps.run.outputs.resume == 'yes'
-        with:
-          name: checkpoint-${{ inputs.mode }}-${{ inputs.leg }}
-          path: checkpoint.tar.zst
-          retention-days: 1
-          compression-level: 0
