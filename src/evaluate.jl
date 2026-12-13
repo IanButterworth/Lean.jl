@@ -577,7 +577,7 @@ instbound(e::ExportEnv, i::Int32, env::Env, arg::Value)::Value = iszero(i) ? arg
         return setcore!(e, p, v)
     end
     setcore!(e, p, UNUSED)
-    @instdependent(e, p, arg)
+    return @instdependent(e, p, arg)
 end
 @noinline function newinst(e::ExportEnv, p::Value, arg::Value, key::UInt64)::Value
     v = enter(e, p, arg)
@@ -660,6 +660,7 @@ end
         end
         body = n.b
     end
+    return
 end
 
 # Hash consecutive 32-bit argument handles. The word and doubleword CRC
@@ -702,13 +703,13 @@ function spineprefix(f::Value, r::Rec)
 end
 # Extend a neutral value by the arguments at `i:hi`, interning the spine.
 @inline function extendspine(
-    e::ExportEnv,
-    f::Value,
-    r::Union{Nothing, Rec},
-    pool::Union{Nothing, Bool},
-    i::Int,
-    hi::Int,
-)::Value
+        e::ExportEnv,
+        f::Value,
+        r::Union{Nothing, Rec},
+        pool::Union{Nothing, Bool},
+        i::Int,
+        hi::Int,
+    )::Value
     head, offset, k, seed = spineprefix(f, r)
     src = argsource(e, pool)
     h = spinehash(seed, src, i, hi)
@@ -732,18 +733,19 @@ end
         end
         slot = (slot & mask) + 1
     end
+    return
 end
 # Compare the candidate's head and the two contiguous argument ranges.
 @inline function samespine(
-    e::ExportEnv,
-    v::Value,
-    head::Value,
-    base::Int32,
-    k::Int,
-    src::Memory{Value},
-    i::Int,
-    hi::Int,
-)::Bool
+        e::ExportEnv,
+        v::Value,
+        head::Value,
+        base::Int32,
+        k::Int,
+        src::Memory{Value},
+        i::Int,
+        hi::Int,
+    )::Bool
     r = rec(e, v)
     if !(r.a == ordinal(head) && r.c == k + hi - i + 1)
         return false
@@ -753,12 +755,12 @@ end
 end
 # Compare pairs as raw bits; the 64-bit loads require only Value's 4-byte alignment.
 const ARG_PAIR_EQUAL_IR = """
-    %a = load i64, ptr %0, align 4
-    %b = load i64, ptr %1, align 4
-    %eq = icmp eq i64 %a, %b
-    %result = zext i1 %eq to i8
-    ret i8 %result
-    """
+%a = load i64, ptr %0, align 4
+%b = load i64, ptr %1, align 4
+%eq = icmp eq i64 %a, %b
+%result = zext i1 %eq to i8
+ret i8 %result
+"""
 # Whether `n` values from `a` at `ai` equal those from `b` at `bi`.
 @inline function sameargs(a, ai::Int, b, bi::Int, n::Int)::Bool
     j = 0
@@ -823,16 +825,16 @@ function storespineargs!(e::ExportEnv, r::Union{Nothing, Rec}, k::Int, pool, i::
 end
 
 @noinline function newspine!(
-    e::ExportEnv,
-    slot::Int,
-    h::UInt32,
-    head::Value,
-    r::Union{Nothing, Rec},
-    k::Int,
-    pool::Union{Nothing, Bool},
-    i::Int,
-    hi::Int,
-)::Value
+        e::ExportEnv,
+        slot::Int,
+        h::UInt32,
+        head::Value,
+        r::Union{Nothing, Rec},
+        k::Int,
+        pool::Union{Nothing, Bool},
+        i::Int,
+        hi::Int,
+    )::Value
     base, n, open = storespineargs!(e, r, k, pool, i, hi)
     v = newvalue!(e, Rec(KAPP, open, ordinal(head), base, n, h % Int32))
     return addspine!(e, slot, h, v)
@@ -861,4 +863,5 @@ end
         end
         @inbounds t.slots[i] = s
     end
+    return
 end

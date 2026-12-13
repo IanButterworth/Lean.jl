@@ -287,7 +287,7 @@ bindersub(e, v::Value)::Int32 = rec(e, v).d
 # Argument `j` of a spine, counted from one.
 function argument(e, v::Value, j::Integer)::Value
     r = rec(e, v)
-    @inbounds e.store.args[r.b + j]
+    return @inbounds e.store.args[r.b + j]
 end
 # The arguments of a spine; none for any other value.
 function arguments(e, v::Value)
@@ -440,7 +440,7 @@ function Base.length(s::Stack)
     return s.top
 end
 function Base.getindex(s::Stack, i::Int)
-    @inbounds s.items[i]
+    return @inbounds s.items[i]
 end
 # Room for `n` more entries above the top.
 function reserve!(s::Stack, n::Int)

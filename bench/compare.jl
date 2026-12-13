@@ -96,7 +96,7 @@ function childcpu()
     if !(ccall(:getrusage, Cint, (Cint, Ptr{Int64}), -1, usage) == 0)
         error("getrusage failed")
     end
-    return usage[1] + usage[3] + (usage[2] + usage[4]) / 1e6
+    return usage[1] + usage[3] + (usage[2] + usage[4]) / 1.0e6
 end
 
 function measurecpu(cmd)

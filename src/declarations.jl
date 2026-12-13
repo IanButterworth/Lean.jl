@@ -20,12 +20,12 @@ end
 function retained(e::ExportEnv)::Int
     t = e.tables
     return t.spines.count +
-           length(t.evals) +
-           length(t.envs) +
-           length(t.insts) +
-           length(t.checked) +
-           length(t.inferred) +
-           length(t.verdicts)
+        length(t.evals) +
+        length(t.envs) +
+        length(t.insts) +
+        length(t.checked) +
+        length(t.inferred) +
+        length(t.verdicts)
 end
 # Durable values die together. Clear their caches before recycling handles.
 function resetvalues!(e::ExportEnv)
@@ -67,7 +67,7 @@ end
 function withscratch(f, e::ExportEnv, args...)
     tables, store = e.tables, e.store
     e.tables, e.store = e.scratch, e.scratchstore
-    try
+    return try
         f(e, args...)
     finally
         recycle!(e.scratch)
@@ -194,7 +194,7 @@ function checkvaluein(e::ExportEnv, body::Int32, ty::Int32)
     end
     actual = infer(e, body, env, IDSUB, true)
     if !defeq(e, actual, evaluate(e, ty, env, IDSUB))
-        reject("type mismatch at expression $(body-1)")
+        reject("type mismatch at expression $(body - 1)")
     end
     return nothing
 end
@@ -212,7 +212,7 @@ const CHECKER_STACK = 1 << 30
 function onlargestack(f)
     task = Task(f, CHECKER_STACK)
     schedule(task)
-    try
+    return try
         fetch(task)
     catch err
         if !(err isa TaskFailedException)

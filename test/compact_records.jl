@@ -199,7 +199,7 @@ end
 
 function unsafedefrecord(name)
     return "{\"def\":{\"all\":[$name],\"hints\":\"opaque\",\"levelParams\":[],\"name\":$name," *
-           "\"safety\":\"unsafe\",\"type\":1,\"value\":1}}"
+        "\"safety\":\"unsafe\",\"type\":1,\"value\":1}}"
 end
 
 # `False` with its recursor.

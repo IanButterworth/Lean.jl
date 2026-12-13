@@ -39,6 +39,7 @@ function recursiveleaf!(e::ExportEnv, ty::Value, ids, fresh)
             ty = whnfnested(e, ty, ids)
         end
     end
+    return
 end
 
 function openrecursivebinder!(e::ExportEnv, ty::Value, ids, fresh, binders)
@@ -238,12 +239,14 @@ end
 
 function nestedconstructor!(e, ctor, c, fid, cid, i, metadata)
     actual, cd, cs = inddecl(e, ctor)
-    if !(cd.paramsid == c.decl.paramsid &&
-         name(e, ctor["induct"]) == fid &&
-         ctor["numParams"] == c.np &&
-         ctor["cidx"] == i - 1 &&
-         actual == cid &&
-         !haskey(metadata, cid))
+    if !(
+            cd.paramsid == c.decl.paramsid &&
+                name(e, ctor["induct"]) == fid &&
+                ctor["numParams"] == c.np &&
+                ctor["cidx"] == i - 1 &&
+                actual == cid &&
+                !haskey(metadata, cid)
+        )
         reject("incorrect mutual or nested constructor metadata")
     end
     sortof(e, cd.ty, cs)
@@ -307,6 +310,7 @@ function checkgroupflags(c, minors)
             reject("incorrect reflexive flag")
         end
     end
+    return
 end
 
 function nestedrecursors!(e, d, c, g, minors)
@@ -322,6 +326,7 @@ function nestedrecursors!(e, d, c, g, minors)
     for (i, rid) in enumerate(recnames)
         nestedrules!(e, recs[rid], rid, i, c, g, minors, total, recnames)
     end
+    return
 end
 
 function nestedrecnames(e, d, c, g)
@@ -390,6 +395,7 @@ function nestedmotives(e, motives, g, rd, fresh)
             reject("nested motive sort")
         end
     end
+    return
 end
 
 function nestedpremises(e, ms, motives, minors, fresh)
@@ -405,6 +411,7 @@ function nestedpremises(e, ms, motives, minors, fresh)
             reject("incorrect nested minor premise")
         end
     end
+    return
 end
 
 # Peel the induction hypothesis of a recursive field off a minor premise.
@@ -474,9 +481,8 @@ end
 function nestedrulebody(e, spec, minor, recvals, body)
     h, argv = spine(e, body)
     nf = length(spec.fields)
-    if !(rigid(e, h, minor) &&
-         length(argv) == nf + length(spec.recursive) &&
-         all(rigid(e, a, b) for (a, b) in zip(argv, spec.fields)))
+    valid = rigid(e, h, minor) && length(argv) == nf + length(spec.recursive)
+    if !valid || !all(rigid(e, a, b) for (a, b) in zip(argv, spec.fields))
         reject("incorrect nested computation rule")
     end
     for (r, hyp) in zip(spec.recursive, @view argv[(nf + 1):end])
@@ -488,6 +494,7 @@ function nestedrulebody(e, spec, minor, recvals, body)
             reject("incorrect nested recursive call in computation rule")
         end
     end
+    return
 end
 
 function installnestedfamilies!(e, c, g, minors)
@@ -503,6 +510,7 @@ function installnestedfamilies!(e, c, g, minors)
             e.structures[fid] = StructInfo(only(ctors), c.np, length(only(minors[i]).fields), ni != 0, recursive, false)
         end
     end
+    return
 end
 
 function mutualindices(e::ExportEnv, result, family, vars, ids)

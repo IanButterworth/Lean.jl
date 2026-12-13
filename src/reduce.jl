@@ -7,7 +7,7 @@ struct ProbeExhausted <: Exception end
 
 # Run a probe with its own budget while charging consumed steps to its caller.
 macro boundedprobe(env, budget, credit, body)
-    quote
+    return quote
         local probeenv = $(esc(env))
         local outer, depth, savedcredit = probeenv.fuel, probeenv.depth, probeenv.probefuel
         local probebudget = $(esc(budget))
@@ -211,7 +211,7 @@ function boundedwhnf(e::ExportEnv, m::Value, limit::Int = PROBE_BUDGET; optional
 end
 function boundedwhnfwork(e::ExportEnv, m::Value, limit::Int, optional::Bool)::Value
     stack, exprs = length(e.stack), length(e.exprstack)
-    @boundedprobe e min(e.fuel - 1, limit) (e.probefuel >= 0 ? e.probefuel : e.fuel) begin
+    return @boundedprobe e min(e.fuel - 1, limit) (e.probefuel >= 0 ? e.probefuel : e.fuel) begin
         try
             whnf(e, m)
         catch err
@@ -334,11 +334,8 @@ end
 # With `stopsucc`, a head `Nat.succ p` is returned as is, so that `reducesucc` can
 # walk a chain of successors iteratively instead of recursing through each predecessor.
 function whnfloop(e::ExportEnv, t::Value, ::Val{stopsucc})::Value where {stopsucc}
-    while true
-        known = stepmemo(e, t)
-        if !(isnone(known))
-            return known
-        end
+    known = stepmemo(e, t)
+    while isnone(known)
         core = whnfcorestacked(e, t)
         if stopsucc && issucc(e, core)
             return core
@@ -351,7 +348,9 @@ function whnfloop(e::ExportEnv, t::Value, ::Val{stopsucc})::Value where {stopsuc
         if isnone(t)
             return core
         end
+        known = stepmemo(e, t)
     end
+    return known
 end
 # Weak head normal form that stops at a successor application and leaves the
 # aliases it visited on `e.stack` for the caller to settle.

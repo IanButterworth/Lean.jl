@@ -266,7 +266,7 @@ function singleconstructors!(e, d, f)
 end
 
 function checkctorlist(e, constructors, ctorids)
-    if !(ctorids == [name(e, c["name"]) for c in constructors] && allunique(ctorids))
+    return if !(ctorids == [name(e, c["name"]) for c in constructors] && allunique(ctorids))
         reject("constructor list mismatch")
     end
 end
@@ -281,6 +281,7 @@ function finishconstructors!(e, f, ctorinfo, isrec, reflexive)
     for (cid, cd, _, _, _) in ctorinfo
         e.declarations[cid] = cd
     end
+    return
 end
 
 function singleconstructor(e, f, c, i, singleton, reflexive)
@@ -300,8 +301,8 @@ function singlefields(e, f, fields, out, singleton, reflexive)
     recursive = Tuple{Value, Vector{Value}, Vector{Value}}[]
     for x in fields
         lev = valuesort(e, vartype(e, x))
-        if !(ueq(e.universes, sortlevel(e, f.terminal), ZERO) ||
-             ueq(e.universes, universe!(e.universes, LMax, lev, sortlevel(e, f.terminal)), sortlevel(e, f.terminal)))
+        level = sortlevel(e, f.terminal)
+        if !ueq(e.universes, level, ZERO) && !ueq(e.universes, universe!(e.universes, LMax, lev, level), level)
             reject("constructor field universe too large")
         end
         if mentions(e, vartype(e, x), f.id)
@@ -346,7 +347,7 @@ function requirepi(e, v, msg)
     if !(isbinder(e, v))
         reject(msg)
     end
-    if !(rec(e, v).pi)
+    return if !(rec(e, v).pi)
         reject(msg)
     end
 end
@@ -368,7 +369,7 @@ function checksinglemetadata(e, r, rid, f, c)
 end
 
 function singletarget(e, f, c, rd)
-    if c.nonzero || c.singleton
+    return if c.nonzero || c.singleton
         params, recparams = declparams(e, f.decl), declparams(e, rd)
         if !(length(recparams) == length(params) + 1 && @view(recparams[2:end]) == params)
             reject("incorrect large elimination universe")
@@ -462,9 +463,11 @@ function checksinglebody(e, r, fields, recursive, rhs, i)
         val = peel(e, val, arg; pi = false)
     end
     h, argv = spine(e, val)
-    if !(rigid(e, h, r.minors[i]) &&
-         length(argv) == length(fields) + length(recursive) &&
-         all(rigid(e, a, b) for (a, b) in zip(argv, fields)))
+    if !(
+            rigid(e, h, r.minors[i]) &&
+                length(argv) == length(fields) + length(recursive) &&
+                all(rigid(e, a, b) for (a, b) in zip(argv, fields))
+        )
         reject("incorrect computation rule")
     end
     return checkrecursivecalls(e, r, recursive, @view argv[(length(fields) + 1):end])
@@ -479,6 +482,7 @@ function checkrecursivecalls(e, r, recursive, hyps)
             reject("incorrect recursive call in computation rule")
         end
     end
+    return
 end
 
 function singledirect(fields, recursive)
@@ -511,30 +515,30 @@ function installsingleprimitives!(e, f, c)
     if isnatshape(e, f, c)
         e.nat = (f.id, c.ctorids[1], c.ctorids[2])
     end
-    if isboolshape(e, f, c)
+    return if isboolshape(e, f, c)
         e.bools = (f.id, c.ctorids[1], c.ctorids[2])
     end
 end
 
 function isnatshape(e, f, c)
     return f.id == get(e.parts, (Int32(1), "Nat"), 0) &&
-           isempty(declparams(e, f.decl)) &&
-           f.np == f.ni == 0 &&
-           c.nctors == 2 &&
-           !c.reflexive &&
-           isempty(c.ctorinfo[1][3]) &&
-           length(c.ctorinfo[2][3]) == 1 &&
-           length(c.ctorinfo[2][5]) == 1 &&
-           ueq(e.universes, sortlevel(e, f.terminal), universe!(e.universes, LSucc, ZERO)) &&
-           c.ctorids == [get(e.parts, (f.id, "zero"), 0), get(e.parts, (f.id, "succ"), 0)]
+        isempty(declparams(e, f.decl)) &&
+        f.np == f.ni == 0 &&
+        c.nctors == 2 &&
+        !c.reflexive &&
+        isempty(c.ctorinfo[1][3]) &&
+        length(c.ctorinfo[2][3]) == 1 &&
+        length(c.ctorinfo[2][5]) == 1 &&
+        ueq(e.universes, sortlevel(e, f.terminal), universe!(e.universes, LSucc, ZERO)) &&
+        c.ctorids == [get(e.parts, (f.id, "zero"), 0), get(e.parts, (f.id, "succ"), 0)]
 end
 
 function isboolshape(e, f, c)
     return f.id == get(e.parts, (Int32(1), "Bool"), 0) &&
-           isempty(declparams(e, f.decl)) &&
-           f.np == f.ni == 0 &&
-           c.nctors == 2 &&
-           all(x -> isempty(x[3]), c.ctorinfo) &&
-           ueq(e.universes, sortlevel(e, f.terminal), universe!(e.universes, LSucc, ZERO)) &&
-           c.ctorids == [get(e.parts, (f.id, "false"), 0), get(e.parts, (f.id, "true"), 0)]
+        isempty(declparams(e, f.decl)) &&
+        f.np == f.ni == 0 &&
+        c.nctors == 2 &&
+        all(x -> isempty(x[3]), c.ctorinfo) &&
+        ueq(e.universes, sortlevel(e, f.terminal), universe!(e.universes, LSucc, ZERO)) &&
+        c.ctorids == [get(e.parts, (f.id, "false"), 0), get(e.parts, (f.id, "true"), 0)]
 end

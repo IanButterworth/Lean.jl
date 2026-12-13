@@ -1,10 +1,10 @@
 [deps]
 JETLS = "a3b70258-0602-4ee2-b5a6-54c2470400db"
-JuliaFormatter = "98e50ef6-434e-11e9-1051-2b60c6c9e899"
+Runic = "62bfec6d-59d7-401d-8490-b29ee721c001"
 
 [sources]
-JETLS = {url = "https://github.com/aviatesk/JETLS.jl", rev = "2026-12-09"}
+JETLS = {rev = "2026-12-09", url = "https://github.com/aviatesk/JETLS.jl"}
 
 [compat]
-JuliaFormatter = "2"
+Runic = "1"
 julia = "1.12.2"
