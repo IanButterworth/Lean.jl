@@ -2,7 +2,7 @@
 
 ## 1. Project Structure
 
-Lean.jl is a single Julia module and command-line checker, not a frontend, database-backed application, or network service.
+Lean.jl is a single Julia module with a command-line kernel checker and an optional interface to Lean and Lake.
 
 - [src/Lean.jl](src/Lean.jl) assembles the module; [src/](src/) contains import, kernel, and runtime implementations.
 - [bin/check.jl](bin/check.jl) is the CLI entry point.
@@ -63,6 +63,14 @@ See [environment.jl](src/environment.jl) for the store layout and [declarations.
 
 ## 5. External Integrations / APIs
 
+[project.jl](src/project.jl) runs Lake in a child process with the project's working directory.
+`Lean.build` delegates build planning and execution to Lake. Each `Lean.elaborate` call runs
+the official elaborator in a fresh process. `Lean.import_module` streams a built module's
+`leanexport` output through the same checker as the file API and retains its `ExportEnv`.
+It verifies that every requested declaration reached the checked table, since the exporter
+can skip names and still exit successfully. `Lean.check(project, module_name, ...)` returns
+only the count. See the [project examples](README.md#build-a-lean-project-from-julia).
+
 - **Input:** Lean's `leanexport` produces NDJSON; the [README](README.md) specifies Lean 4.36.0 and format 3.1.0 for its quick start.
 - **Julia API:** `Lean.check(path)` or `Lean.check(io)` returns the number of checked declaration groups. A supplied stream is read from its current position and left open. `Lean.Verdict` carries code `1` for rejection or `2` for unsupported cases or resource limits; see [check.jl](src/check.jl).
 - **CLI:** `julia --project=. bin/check.jl [export.ndjson]` reads stdin when the path is omitted. Exit codes are `0` accepted, `1` rejected, `2` unsupported or resource-limited, and `3` internal error.
@@ -74,9 +82,16 @@ The package and CLI run locally under Julia; there is no hosted deployment defin
 
 ## 7. Security Considerations
 
+Use the project API only with trusted projects and source strings. Lake configuration,
+dependencies and Lean commands can run code with the user's privileges. Checking an
+existing NDJSON file or stream never starts Lake.
+
 The export is input to a checker, not proof of its own validity: parsing, declaration checking, inference, conversion, reduction, and the Julia runtime form part of the trust boundary. Unsafe or partial declarations are not checked; safe declarations referring to them are rejected, and otherwise the export is declined. Resource limits can also produce a decline, not acceptance. Some optimized numeral reductions are enabled only when checked definitions and dependencies match accepted fingerprints in [primitive_signatures.toml](src/primitive_signatures.toml). A successful check establishes the checker's verdict for the supplied export, not authentication of its origin.
 
 ## 8. Development & Testing Environment
+
+Run `julia --startup-file=no --project=. test/lake.jl` with Lean 4.36.0 to exercise
+both TOML and Lean DSL projects. These tests are separate from the Julia-only package tests.
 
 Julia 1.12.6 or later is required. See the [quick start](README.md#quick-start) for entering `nix develop`, generating an export, and running the checker. Focused tests and fixtures are in [test/](test/); run package tests with `julia --project=. -e 'using Pkg; Pkg.test()'`. CI also runs `julia --startup-file=no --project=. test/runtests.jl` on the minimum Julia version. The separate [tools project](tools/Project.toml) provides Runic and JETLS. Run `julia --startup-file=no --project=tools tools/format.jl` to format Julia files in place and check the style rules. CI runs `julia --startup-file=no --project=tools tools/format.jl --check` after instantiation. See [AGENTS.md](AGENTS.md) for style and diagnostic policies.
 
@@ -88,7 +103,7 @@ The outstanding performance target is to check the complete Mathlib export on Ju
 
 - **Project:** Lean.jl
 - **Repository:** [tani/Lean.jl](https://github.com/tani/Lean.jl)
-- **Last updated:** 2026-12-08
+- **Last updated:** 2026-12-13
 
 ## 11. Glossary / Acronyms
 

@@ -3,7 +3,7 @@ module Lean
 using TOML: TOML
 using SHA: sha256
 
-export check, Verdict
+export check, Verdict, @lean_str
 
 """
     Verdict <: Exception
@@ -50,6 +50,7 @@ include("numerals.jl")
 include("fuel_recursion.jl")
 include("primitive_signatures.jl")
 include("check.jl")
+include("project.jl")
 include("workload.jl")
 
 end # module Lean
