@@ -33,7 +33,7 @@ function quotientmark!(e::ExportEnv, kind, id)
     if kind == "lift"
         e.quotlift = id
     end
-    if kind == "ind"
+    return if kind == "ind"
         e.quotind = id
     end
 end
@@ -114,7 +114,7 @@ function quotientprereqs(e::ExportEnv, kind)
     if !(kind == "type" || haskey(e.quot, "type"))
         reject("missing Quot")
     end
-    if !(kind in ("type", "ctor") || haskey(e.quot, "ctor"))
+    return if !(kind in ("type", "ctor") || haskey(e.quot, "ctor"))
         reject("missing Quot.mk")
     end
 end

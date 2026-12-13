@@ -641,6 +641,7 @@ function levellist!(e::ExportEnv, base::Ptr{UInt8}, p::Int, dense::Val)::Int
         end
         p += 1
     end
+    return
 end
 
 @inline function constfields(e::ExportEnv, base::Ptr{UInt8}, p::Int)::NTuple{3, Int}
@@ -700,6 +701,7 @@ function textlength(base::Ptr{UInt8}, p::Int)::Int
         end
         n += 8
     end
+    return
 end
 # The prefix is ASCII. Validate the unescaped suffix within the input block.
 @noinline function utf8textlength(base::Ptr{UInt8}, p::Int, first::Int)::Int
@@ -715,6 +717,7 @@ end
         end
         n += 1
     end
+    return
 end
 function pushname!(e::ExportEnv, id::Int, name::Int32)::Bool
     if !(e.nameids.firstgap == typemax(Int32) && id == length(e.names))

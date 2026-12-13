@@ -27,15 +27,15 @@ end
 end
 # Kept out of line so the memo hit path of `infer` stays small.
 @noinline function infermiss(
-    e::ExportEnv,
-    id::Int32,
-    n::Node,
-    env::Env,
-    sub::Int32,
-    check::Bool,
-    key::Key,
-    h::UInt64,
-)::Value
+        e::ExportEnv,
+        id::Int32,
+        n::Node,
+        env::Env,
+        sub::Int32,
+        check::Bool,
+        key::Key,
+        h::UInt64,
+    )::Value
     known = check ? NONE : checkedtype(e, id, n, env, sub)
     if !(isnone(known))
         return known
@@ -47,15 +47,15 @@ end
 end
 
 @noinline function inferbinderalpha(
-    e::ExportEnv,
-    id::Int32,
-    n::Node,
-    env::Env,
-    sub::Int32,
-    check::Bool,
-    key::Key,
-    h::UInt64,
-)::Value
+        e::ExportEnv,
+        id::Int32,
+        n::Node,
+        env::Env,
+        sub::Int32,
+        check::Bool,
+        key::Key,
+        h::UInt64,
+    )::Value
     known, alphakey, slot = alphalookup(e, id, env, infersub(e, n, sub, check), check ? ALPHA_CHECK : ALPHA_INFER)
     if !(isnone(known))
         return known
@@ -117,7 +117,7 @@ end
         pushstack!(e, Val(:exprstack), n.b)
         id = n.a
         n = @inbounds e.nodes[id]
-        if n.uses >= 2 && 2 <= shortspinelength(n) < SPINE_LIMIT
+        if n.uses >= 2 && shortspinelength(n) < SPINE_LIMIT
             break
         end
     end
@@ -168,19 +168,17 @@ function infernoncompound(e::ExportEnv, n::Node, env::Env, sub::Int32, check::Bo
     return inferleaf(e, n, sub, check)
 end
 @cycleinline function inferopenmiss(
-    e::ExportEnv,
-    id::Int32,
-    n::Node,
-    env::Env,
-    sub::Int32,
-    check::Bool,
-    key::UInt64,
-    h::UInt64,
-)::Value
+        e::ExportEnv,
+        id::Int32,
+        n::Node,
+        env::Env,
+        sub::Int32,
+        check::Bool,
+        key::UInt64,
+        h::UInt64,
+    )::Value
     v = alphaactive(e) ? inferopenalpha(e, id, n, env, sub, check) : @infernode(e, id, n, env, sub, check)
-    if memoput!(table(e, Val(:inferagrees)), key, h, UInt64(word(env)) << 32 | word(v))
-        growtable!(e, Val(:inferagrees))
-    end
+    scopeput!(e.tables.inferagrees, key, h, UInt64(word(env)) << 32 | word(v))
     return v
 end
 
@@ -192,7 +190,7 @@ function inferopen(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, check
     end
     key = nodeword(id, infersub(e, n, sub, check)) | (UInt64(check) << 63)
     h = scopehash(key)
-    last = memoget(table(e, Val(:inferagrees)), key, h)
+    last = memoget(e.tables.inferagrees, key, h)
     if !iszero(last)
         previous = Env(last >> 32)
         if previous == env
@@ -375,13 +373,13 @@ function inferredex(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, arg:
         return @evaluate(e, arg, env, sub)
     end
     p = mkbinder(e, true, true, n.b, dom, trim(e, env, id), sub)
-    @instpi(e, p, reads ? @evaluate(e, arg, env, sub) : UNUSED)
+    return @instpi(e, p, reads ? @evaluate(e, arg, env, sub) : UNUSED)
 end
 
 # A failed argument check, reported out of line.
-@noinline mismatch(arg::Int32) = reject("type mismatch at expression $(arg-1)")
+@noinline mismatch(arg::Int32) = reject("type mismatch at expression $(arg - 1)")
 # A non-variable argument must have the expected domain; lambdas are checked against it directly.
-function checkargtype(e::ExportEnv, n::Node, arg::Int32, env::Env, sub::Int32, want::Value)::Nothing
+@inline function checkargtype(e::ExportEnv, n::Node, arg::Int32, env::Env, sub::Int32, want::Value)::Nothing
     if n.tag == Lam && ispi(e, want)
         if !(checklambda(e, arg, env, sub, want))
             mismatch(arg)
@@ -419,7 +417,7 @@ function checklambdain(e::ExportEnv, id::Int32, env::Env, sub::Int32, want::Valu
         id = n.b
         n = @inbounds e.nodes[id]
     end
-    @defeq(e, infer(e, id, env, sub, true), want)
+    return @defeq(e, infer(e, id, env, sub, true), want)
 end
 lambdaagainstpi(e::ExportEnv, n::Node, want::Value)::Bool = n.tag == Lam && ispi(e, want)
 @noinline function reducetopi(e::ExportEnv, t::Value)::Value
@@ -430,7 +428,7 @@ lambdaagainstpi(e::ExportEnv, n::Node, want::Value)::Bool = n.tag == Lam && ispi
     return p
 end
 function sortof(e::ExportEnv, id::Int32, env::Env, sub::Int32, check::Bool)::Int32
-    @ensuresort(e, infer(e, id, env, sub, check))
+    return @ensuresort(e, infer(e, id, env, sub, check))
 end
 function sortof(e::ExportEnv, id::Integer, s::Scope, check::Bool = true)
     return sortof(e, Int32(id), s.env, s.sub, check)

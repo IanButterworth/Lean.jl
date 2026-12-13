@@ -8,10 +8,6 @@ jobs:
   measure:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
-    strategy:
-      fail-fast: false
-      matrix:
-        revision: [baseline, candidate]
     steps:
       - uses: actions/checkout@v4
       - name: Restore the pinned export
@@ -39,35 +35,29 @@ jobs:
       - uses: julia-actions/setup-julia@v2
         with:
           version: '1.14.0-beta2'
-      - name: Select source revision
-        if: matrix.revision == 'baseline'
+      - name: Precompile with the same instruction set on both runners
         run: |
-          git fetch --depth=1 origin bec24630feb71ac06bd66d97812c462a7c46decd
-          git restore --source=FETCH_HEAD src
-      - name: Prepare the QEMU 7.2 instruction counter
-        run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y libcapstone4 liburing2
+          lscpu
           ls /sys/bus/event_source/devices
           sudo perf stat -e instructions:u -- true || true
-          mkdir -p "$RUNNER_TEMP/qemu"
-          cd "$RUNNER_TEMP/qemu"
-          curl -fLsS --retry 3 https://deb.debian.org/debian/pool/main/q/qemu/qemu-user_7.2+dfsg-7+deb12u18+b3_amd64.deb -o qemu.deb
-          dpkg-deb -x qemu.deb .
-          echo 'dfee81b0b7c5b943a0dc52308bccda8fcfcdf2e92f6563bbdac66e1d3eee118a  usr/bin/qemu-x86_64' | sha256sum -c -
-          curl -fLsS --retry 3 https://raw.githubusercontent.com/qemu/qemu/v7.2.0/include/qemu/qemu-plugin.h -o qemu-plugin.h
-          echo '19f277b037d05a8bcb5069f2f81a465d177208e5903048a915c56627d4c3748e  qemu-plugin.h' | sha256sum -c -
-          gcc -shared -fPIC -O2 -I. -o count.so "$GITHUB_WORKSPACE/bench/qemu-count.c"
-          usr/bin/qemu-x86_64 -cpu max -plugin ./count.so /bin/true
-      - name: Count guest instructions on the complete export
+          export JULIA_CPU_TARGET=haswell
+          echo "JULIA_CPU_TARGET=$JULIA_CPU_TARGET" >> "$GITHUB_ENV"
+          julia -Chaswell -O3 --min-optlevel=3 --inline=yes --startup-file=no --threads=1 --project=. -e 'using Lean'
+      - name: Measure translated instruction counts without relying on PMU access
         shell: bash
         run: |
           set -euo pipefail
-          export JULIA_CPU_TARGET=nehalem
-          opts=(-Cnehalem -O3 --min-optlevel=3 --inline=yes --startup-file=no --threads=1 --project=.)
-          julia "${opts[@]}" -e 'using Lean'
+          D="$RUNNER_TEMP/dr"
+          mkdir -p "$D"
+          curl -fLsS --retry 3 https://github.com/DynamoRIO/dynamorio/releases/download/release_11.3.0-1/DynamoRIO-Linux-11.3.0.tar.gz |
+            tar xz -C "$D" --strip-components=1
+          export LD_LIBRARY_PATH="$D/ext/lib64/release:$D/lib64/release"
+          gcc -shared -fPIC -O2 -DX86_64 -DLINUX -I"$D/include" -I"$D/ext/include" -L"$D/lib64/release" \
+            -L"$D/ext/lib64/release" -Wl,-rpath,"$D/ext/lib64/release" -o "$D/count.so" bench/count.c \
+            -ldrx -ldrreg -ldrmgr -ldynamorio
           cpu=$(awk '/Cpus_allowed_list/ {print $2}' /proc/self/status | cut -d, -f1 | cut -d- -f1)
-          Q="$RUNNER_TEMP/qemu"
-          /usr/bin/time -v taskset -c "$cpu" "$Q/usr/bin/qemu-x86_64" -cpu max -plugin "$Q/count.so" \
-            "$(command -v julia)" "${opts[@]}" --compiled-modules=strict bin/check.jl Mathlib.ndjson
+          taskset -c "$cpu" "$D/bin64/drrun" -root "$D" -c "$D/count.so" -- "$(command -v julia)" \
+            -Chaswell --compiled-modules=strict -O3 --min-optlevel=3 --inline=yes --startup-file=no --threads=1 --project=. bin/check.jl Mathlib.ndjson \
+            2>blocks.log || { head -50 blocks.log; exit 1; }
+          grep ^Total blocks.log
+          python3 bench/blocks.py blocks.log

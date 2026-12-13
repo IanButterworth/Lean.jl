@@ -121,7 +121,7 @@ end
 function memopayload(entries::Memory, key, h::UInt64)
     mask = length(entries) - 1
     i = (h & mask) % Int + 1
-    @inbounds while true
+    return @inbounds while true
         x = entries[i]
         if matches(x, key)
             return x.val
@@ -138,7 +138,7 @@ function memoput!(m::Memo{S}, key, h::UInt64, v)::Bool where {S}
     mask = length(entries) - 1
     i = (h & mask) % Int + 1
     x = makeslot(S, key, v)
-    @inbounds while true
+    return @inbounds while true
         old = entries[i]
         if iszero(old.val)
             entries[i] = x
@@ -202,7 +202,7 @@ function pairlookup(m::PairMemo, key::UInt64)::Tuple{UInt32, Int}
     slots, epoch = m.slots, m.epoch
     mask = length(slots) - 1
     i = (mix(UInt64(0xffffffff), key) & mask) % Int + 1
-    @inbounds while true
+    return @inbounds while true
         x = slots[i]
         if x.epoch != epoch
             return UInt32(0), i

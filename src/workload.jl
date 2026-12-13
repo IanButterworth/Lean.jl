@@ -23,6 +23,7 @@ function runworkload()
             error("precompile workload failed: $file")
         end
     end
+    return
 end
 if ccall(:jl_generating_output, Cint, ()) == 1
     runworkload()

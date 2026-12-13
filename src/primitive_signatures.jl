@@ -38,7 +38,7 @@ const primitive_leaves = let leaves = [k for k in keys(primitive_names.children)
     buckets
 end
 function textequals(p::NamePool, offset::Int, text::String)::Bool
-    GC.@preserve p text 0 == ccall(
+    return GC.@preserve p text 0 == ccall(
         :memcmp,
         Cint,
         (Ptr{UInt8}, Ptr{UInt8}, Csize_t),
@@ -127,6 +127,7 @@ function writefingerprint(io, values::Union{Tuple, AbstractVector})
     for value in values
         writefingerprint(io, value)
     end
+    return
 end
 
 function fingerprintkey(x)
@@ -186,7 +187,7 @@ function globalref(c::FingerprintContext, id)
 end
 
 function fingerprintlevel(c::FingerprintContext, id)::String
-    get!(c.levels, id) do
+    return get!(c.levels, id) do
         n = c.env.universes.nodes[id]
         if n.tag == LZero
             return "0"
@@ -236,7 +237,7 @@ function fingerprintbindingfields(c::FingerprintContext, n)
 end
 
 function fingerprintexpr(c::FingerprintContext, id)::String
-    get!(c.terms, id) do
+    return get!(c.terms, id) do
         n = c.env.nodes[id]
         if n.tag == Annot
             return fingerprintexpr(c, n.a)
@@ -272,7 +273,7 @@ end
 
 function enableprimitive!(e::ExportEnv, id)
     parent, label = e.parts[id]
-    if parent == get(e.parts, (Int32(1), "Int"), 0)
+    return if parent == get(e.parts, (Int32(1), "Int"), 0)
         e.intnative[id] = Symbol(label)
         e.intctors = (e.parts[(parent, "ofNat")], e.parts[(parent, "negSucc")])
     elseif parent == 1
@@ -321,7 +322,7 @@ function acceptprimitive!(e::ExportEnv, id, path, signature)
     if isnothing(accepted)
         return
     end
-    if signature in accepted
+    return if signature in accepted
         enableprimitive!(e, id)
     end
 end
