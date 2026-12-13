@@ -76,6 +76,19 @@ only the count. See the [project examples](README.md#build-a-lean-project-from-j
 - **CLI:** `julia --project=. bin/check.jl [export.ndjson]` reads stdin when the path is omitted. Exit codes are `0` accepted, `1` rejected, `2` unsupported or resource-limited, and `3` internal error.
 - **Lean Kernel Arena:** [bench/arena.jl](bench/arena.jl) checks Arena good/bad NDJSON cases against expected verdicts. The [Arena submission](https://github.com/leanprover/lean-kernel-arena/pull/430) is linked from the README.
 
+### First build of a library
+
+[`CheckBuild.lean`](native/CheckBuild.lean) runs outside the Julia process.
+It asks Lake to resolve the selected libraries and their parsed import graph.
+A worklist marks root-package modules that require executable code, propagating
+the requirement through their dependencies even if a weaker edge was visited
+first. For eligible modules it adds `compiler.postponeCompile` to Lake's setup
+options and answers ordinary imports with Lake's public olean and its trace.
+This avoids forcing the server's IR build on every import. Dependencies retain
+their package settings. The mode reuses Lake's jobs, failure propagation and
+trace invalidation. Run `test/checkbuild.jl` for a mixed graph and a subsequent
+regular build. See the [benchmark procedure](README.md#measure-first-build-cost).
+
 ### Embedded frontend
 
 [The Julia loader](src/native.jl) asks Lake for the project search path and

@@ -45,3 +45,7 @@ jobs:
         run: |
           nix develop --command env ELAN_TOOLCHAIN=leanprover/lean4:v4.36.0 \
             julia --startup-file=no --threads=4 --project=. test/frontend.jl
+      - name: Test fresh library checks with Lean 4.36.0
+        run: |
+          nix develop --command env ELAN_TOOLCHAIN=leanprover/lean4:v4.36.0 \
+            julia --startup-file=no --project=. test/checkbuild.jl

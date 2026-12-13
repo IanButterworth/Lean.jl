@@ -3,53 +3,70 @@ const FRONTEND_REVISION = "611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9"
 const BRIDGE_DIR = joinpath(@__DIR__, "..", "native")
 const FRONTEND_LOCK = ReentrantLock()
 
-function toolchain(p::Project)
+function checktoolchain(root)
     if !Sys.islinux() || Sys.WORD_SIZE != 64
-        error("the embedded Lean frontend requires 64-bit Linux")
+        error("the Lean.jl native tools require 64-bit Linux")
     end
+    lean = joinpath(root, "bin", "lean")
+    if readchomp(`$lean --githash`) != FRONTEND_REVISION
+        error("the Lean.jl native tools require the official Lean 4.36.0 toolchain")
+    end
+    return root
+end
+
+function toolchain(p::Project)
     paths = readlines(lakecmd(p, "env", "printenv", "LEAN_SYSROOT", "LEAN_PATH"))
     if length(paths) != 2
         error("Lake did not provide LEAN_SYSROOT and LEAN_PATH")
     end
-    root = realpath(first(paths))
-    lean = joinpath(root, "bin", "lean")
-    if readchomp(`$lean --githash`) != FRONTEND_REVISION
-        error("the embedded frontend requires the official Lean 4.36.0 toolchain")
-    end
+    root = checktoolchain(realpath(first(paths)))
     paths = map(d -> abspath(p.dir, d), split(last(paths), ':'))
     return root, join(paths, ':')
 end
 
-function compilebridge(dir, root)
+function compiletool(dir, root, name, output, flags)
     lean = joinpath(root, "bin", "lean")
     lib = joinpath(root, "lib", "lean")
     inc = joinpath(root, "include")
-    code = joinpath(dir, "JuliaLean.c")
-    output = joinpath(dir, "libJuliaLean.so")
-    cmd = Cmd(`$lean -c $code JuliaLean.lean`; dir = BRIDGE_DIR)
+    code = joinpath(dir, "$name.c")
+    cmd = Cmd(`$lean -c $code $name.lean`; dir = BRIDGE_DIR)
     run(addenv(cmd, "LEAN_PATH" => nothing, "LEAN_SYSROOT" => root))
-    shim = joinpath(BRIDGE_DIR, "bridge.c")
-    run(`cc -O2 -fPIC -shared -pthread -I$inc -o $output $code $shim
-        -L$lib -lLeanExport -lleanshared -Wl,-rpath,$lib -Wl,-z,defs`)
-    return output
+    binary = joinpath(dir, output)
+    run(`cc -O2 -fPIC -fno-strict-aliasing -I$inc -o $binary $code -L$lib
+        $flags -lleanshared -Wl,-rpath,$lib -Wl,-z,defs`)
+    return binary
 end
 
-# Compile once per toolchain and source revision. Publish only a complete .so.
-function bridgepath(root)
+# Cache only the tool itself. Project dependencies and artifacts stay under Lake's control.
+function cachedtool(root, name, output, flags, extra = "")
     inputs = (
-        root, FRONTEND_REVISION, Sys.MACHINE, read(joinpath(BRIDGE_DIR, "JuliaLean.lean"), String),
-        read(joinpath(BRIDGE_DIR, "bridge.c"), String),
+        root, FRONTEND_REVISION, Sys.MACHINE, read(joinpath(BRIDGE_DIR, "$name.lean"), String),
+        join(flags, '\0'), extra,
     )
     key = bytes2hex(sha256(join(inputs, '\0')))
     dir = joinpath(first(DEPOT_PATH), "scratchspaces", string(Base.PkgId(Lean).uuid), "frontend")
-    path = joinpath(dir, "$key.so")
+    path = joinpath(dir, "$key-$output")
     if !isfile(path)
         mkpath(dir)
         mktempdir(dir) do temp
-            Base.Filesystem.rename(compilebridge(temp, root), path)
+            Base.Filesystem.rename(compiletool(temp, root, name, output, flags), path)
         end
     end
     return path
+end
+
+function bridgepath(root)
+    shim = joinpath(BRIDGE_DIR, "bridge.c")
+    flags = ["-shared", "-pthread", shim, "-lLeanExport"]
+    return cachedtool(root, "JuliaLean", "libJuliaLean.so", flags, read(shim, String))
+end
+
+# Resolve elan in the target directory without loading the project twice.
+function checkbuildcmd(project::Project, names)
+    foreach(nameparts, names)
+    root = checktoolchain(realpath(readchomp(Cmd(`lean --print-prefix`; dir = project.dir))))
+    driver = cachedtool(root, "CheckBuild", "check-build", ["-lLake_shared"])
+    return Cmd(`$driver $root $names`; dir = project.dir)
 end
 
 function loadbridge(root)

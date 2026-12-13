@@ -22,7 +22,7 @@ function lakecmd(project::Project, args::AbstractString...)
 end
 
 """
-    Lean.build([project::Lean.Project], args...; stdout, stderr) -> Lean.Project
+    Lean.build([project::Lean.Project], args...; check_only = false, stdout, stderr) -> Lean.Project
     Lean.build(args...; dir = pwd(), stdout, stderr) -> Lean.Project
 
 Run the official `lake build` and return the project after success. With no
@@ -30,10 +30,15 @@ arguments Lake builds the default targets. Pass each target or option as one
 string, for example `Lean.build("Mathlib", "+Demo:olean")`. Lake diagnostics
 go to the caller's streams. A nonzero exit throws `ProcessFailedException`.
 
-Use [`check`](@ref) separately to verify declarations with Julia's kernel.
+With `check_only = true`, check named root libraries or the default libraries
+with Lean 4.36.0. Skip executable targets and defer unneeded code generation.
+Use a regular build before importing artifacts for execution or Julia verification.
 """
-function build(project::Project, args::AbstractString...; stdout::IO = Base.stdout, stderr::IO = Base.stderr)
-    cmd = lakecmd(project, "build", args...)
+function build(
+        project::Project, args::AbstractString...; check_only::Bool = false,
+        stdout::IO = Base.stdout, stderr::IO = Base.stderr
+    )
+    cmd = check_only ? checkbuildcmd(project, args) : lakecmd(project, "build", args...)
     run(pipeline(cmd; stdout, stderr))
     return project
 end

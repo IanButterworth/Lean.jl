@@ -39,6 +39,59 @@ julia> Lean.check("Init.ndjson")
 The first import builds a package image with native code for common checking paths.
 Julia compiles any remaining specializations as needed.
 
+## Check a newly published library
+
+Use the check-only build for a first pass over a trusted source checkout.
+Run Julia with Lean.jl available. For example, with the Batteries v4.36.0
+repository checked out next to Lean.jl:
+
+```julia
+using Lean
+
+Lean.build("Batteries"; dir = "../batteries", check_only = true)
+```
+
+In the library directory, `Lean.build(; check_only = true)` selects the root
+package's default `lean_lib` targets. Pass one or more library names to choose
+explicitly. An unknown target, an empty library or no default libraries is an
+error. Executables, arbitrary Lake targets, facets and CLI flags belong to the
+ordinary `Lean.build` interface.
+
+This mode runs the official Lean frontend and kernel on the requested library
+graph. It asks Lake for elaboration artifacts and defers code generation for
+modern `module` files whose importers only need public data. It keeps code
+required for meta imports, private imports, legacy files and precompilation.
+Lake still resolves dependencies and handles its normal build traces. The
+driver never rewrites the lakefile. Treat new packages as executable code,
+including during configuration, and isolate untrusted projects externally.
+
+The result is a source check. It does not validate all compiler backends,
+link executables, run tests or invoke the independent Julia kernel. As with
+ordinary Lake builds, warnings such as `sorry` can occur in successful builds.
+Run a regular `Lean.build` before using the generated files for execution,
+the editor, or `Lean.import_module`. Lake can rebuild the affected modules
+without a manual clean. Use a fresh checkout to avoid displacing an existing
+full build.
+
+The driver requires the official Lean 4.36.0 toolchain, 64-bit Linux and
+`cc`. The first request compiles it into the Julia depot. This one-time cost
+can exceed the savings on small projects. It works without starting an
+embedded Lean session.
+
+### Measure first-build cost
+
+```sh
+julia --startup-file=no --project=. bench/checkbuild.jl ../batteries Batteries 1
+```
+
+Run from Lean.jl. The benchmark uses `git archive` to extract the same HEAD
+into a fresh directory per run. It reports driver preparation separately,
+then measures ordinary and check-only builds of the same named library.
+It compares the sets of generated module paths and reports output bytes and
+C file counts. It assumes the default Lake build directory. Additional pairs
+alternate the order. Installed toolchains, system caches and downloaded
+dependencies may persist between runs.
+
 ## Build a Lean project from Julia
 
 Run Julia with Lean.jl available in a trusted Lake project, for example the
@@ -63,8 +116,8 @@ Lean.check(p, "Demo", "hello")      # check again and return only the group coun
 ```
 
 From another directory, use `p = Lean.build(; dir = "path/to/demo")` or
-construct `Lean.Project("path/to/demo")` without building. Each positional
-string is one argument to `lake build`. For example, `Lean.build("Mathlib")`
+construct `Lean.Project("path/to/demo")` without building. In a regular build, each
+positional string is one argument to `lake build`. For example, `Lean.build("Mathlib")`
 builds the Mathlib target in the current project. Lake handles dependencies,
 incremental builds and native compilation.
 
