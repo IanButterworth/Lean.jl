@@ -60,7 +60,7 @@ function imaxsimple(u, a, b)::Int32
 end
 
 function internlevel!(u, node::LevelNode)::Int32
-    get!(u.ids, node) do
+    return get!(u.ids, node) do
         return addlevel!(u, node, (node.tag == LParam || u.hasparams[node.a] || u.hasparams[node.b]))
     end
 end
@@ -129,7 +129,7 @@ ueq(u, a, b)::Bool = a == b || unequalforms(u, a, b)
     if (a == ZERO || b == ZERO)
         return false
     end
-    get!(u.equalities, minmax(a, b)) do
+    return get!(u.equalities, minmax(a, b)) do
         return ueq(u, a, b, Dict{Int32, Int}())
     end
 end

@@ -62,18 +62,19 @@ function check_physical_lines!(violations, source, path)
             push!(violations, Violation(path, line, :indent, "indentation is $indent (maximum 16)"))
         end
     end
+    return
 end
 
 function check_definition!(violations, node, start, starts, counts, path)
     firstline = lineat(starts, start)
     lastline = lineat(starts, last(JuliaSyntax.byte_range(node)))
     count = counts[lastline] - (firstline == 1 ? 0 : counts[firstline - 1])
-    if count > 20
+    return if count > 20
         push!(violations, Violation(path, firstline, :length, "definition has $count meaningful lines (maximum 20)"))
     end
 end
 
-const TAIL_MESSAGE = "short circuit ends a body and the formatter rewrites it to `if`; write `return` instead"
+const TAIL_MESSAGE = "short circuit ends a body; write an explicit `return`"
 
 function tail_branches(node)
     kind = nodekind(node)
@@ -108,6 +109,7 @@ function check_tail!(violations, node, starts, path)
     for branch in tail_branches(node)
         check_tail!(violations, branch, starts, path)
     end
+    return
 end
 
 const TAILIF_MESSAGE = "typed function ends in `if` without `else`; return the value explicitly"
@@ -135,7 +137,7 @@ function check_tail_if!(violations, node, starts, path)
     end
     type = return_type(first(children))
     body = nodechildren(last(children))
-    if !isnothing(type) && string(type.val) != "Nothing" && !isempty(body) && open_if(last(body))
+    return if !isnothing(type) && string(type.val) != "Nothing" && !isempty(body) && open_if(last(body))
         line = lineat(starts, first(JuliaSyntax.byte_range(node)))
         push!(violations, Violation(path, line, :tailif, TAILIF_MESSAGE))
     end
@@ -181,13 +183,13 @@ function is_action(node)
 end
 
 function check_action!(violations, node, starts, path)
-    if is_action(last(nodechildren(node)))
+    return if is_action(last(nodechildren(node)))
         line = lineat(starts, first(JuliaSyntax.byte_range(node)))
         push!(violations, Violation(path, line, :actionshortcircuit, ACTION_MESSAGE))
     end
 end
 
-const VALUE_MESSAGE = "short circuit value is consumed; parenthesize so the formatter keeps it"
+const VALUE_MESSAGE = "short circuit value is consumed; parenthesize the expression"
 const VALUE_PARENTS = ("block", "toplevel", "parens", "&&", "||", "return", "->")
 
 function legal_value_parent(parent, index)
@@ -262,6 +264,7 @@ function check_keyword_values!(violations, node, bytes, starts, path)
             report_value!(violations, bytes, last(nodechildren(argument)), starts, path)
         end
     end
+    return
 end
 
 function bare_keyword(bytes, argument)
@@ -276,6 +279,7 @@ function check_value_children!(violations, node, bytes, starts, path)
             report_value!(violations, bytes, child, starts, path)
         end
     end
+    return
 end
 
 function check_values!(violations, node, bytes, starts, path)
@@ -283,6 +287,7 @@ function check_values!(violations, node, bytes, starts, path)
     for child in nodechildren(node)
         check_values!(violations, child, bytes, starts, path)
     end
+    return
 end
 
 function visit!(violations, node, wrapper, starts, counts, path)
@@ -301,6 +306,7 @@ function visit!(violations, node, wrapper, starts, counts, path)
         wrapped = kind in ("doc", "macrocall") && childkind in ("doc", "macrocall", "function", "macro")
         visit!(violations, child, wrapped ? start : 0, starts, counts, path)
     end
+    return
 end
 
 function parse_source(source, path, starts, violations)
@@ -399,8 +405,8 @@ function main(args)
     return isempty(violations) ? 0 : 1
 end
 
+if abspath(PROGRAM_FILE) == @__FILE__
+    exit(main(ARGS))
 end
 
-if abspath(PROGRAM_FILE) == @__FILE__
-    exit(StyleCheck.main(ARGS))
 end

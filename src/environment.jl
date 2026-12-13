@@ -141,7 +141,7 @@ function Base.getindex(t::PooledTable, id)
     if !(haskey(t, id))
         throw(KeyError(id))
     end
-    @inbounds t.items[t.positions[id]]
+    return @inbounds t.items[t.positions[id]]
 end
 function Base.setindex!(t::PooledTable{T}, value::T, id) where {T}
     if id > length(t.positions)
@@ -406,13 +406,14 @@ function internlist!(t::ListTable, lists::Vector{Vector{Int32}}, list::Union{Vec
         end
         i = (i & mask) + 1
     end
+    return
 end
 @noinline function newlist!(
-    t::ListTable,
-    lists::Vector{Vector{Int32}},
-    list::Union{Vector{Int32}, Tuple{Int32}},
-    slot::Int,
-)::Int32
+        t::ListTable,
+        lists::Vector{Vector{Int32}},
+        list::Union{Vector{Int32}, Tuple{Int32}},
+        slot::Int,
+    )::Int32
     push!(lists, collect(list))
     id = Int32(length(lists))
     t.slots[slot] = id
@@ -528,5 +529,5 @@ Base.@kwdef mutable struct ExportEnv
 end
 
 function declparams(e::ExportEnv, d::Declaration)
-    @inbounds e.parameterlistsbyid[d.paramsid]
+    return @inbounds e.parameterlistsbyid[d.paramsid]
 end

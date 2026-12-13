@@ -169,7 +169,7 @@ end
         return exporttext(x)
     end
     tail = "αz𝄞y"
-    for pad in (2 ^ 20 - 50):(2 ^ 20 - 20)
+    for pad in (2^20 - 50):(2^20 - 20)
         text = longname(pad, tail)
         @test verdict(text) == 0
     end
@@ -434,15 +434,15 @@ end
     @test verdict(" " * name("\"α\"") * " ") == 0
     @test verdict(HEADER * "\n" * """ { "in" : 1 , "num" : { "i" : 7 , "pre" : 0 } } """) == 0
     for invalid in (
-        raw""""\ud800" """,
-        raw""""\ud800\u0041" """,
-        raw""""\udc00" """,
-        raw""""\u0xz1" """,
-        raw""""\u12" """,
-        raw""""\x" """,
-        "\"a\nb\"",
-        "\"unterminated",
-    )
+            raw""""\ud800" """,
+            raw""""\ud800\u0041" """,
+            raw""""\udc00" """,
+            raw""""\u0xz1" """,
+            raw""""\u12" """,
+            raw""""\x" """,
+            "\"a\nb\"",
+            "\"unterminated",
+        )
         @test verdict(name(invalid)) == 1
     end
     @test verdict(name(String(UInt8[0x22, 0xff, 0x22]))) == 1
@@ -977,7 +977,7 @@ end
     thm!(x, a, Pc, econst!(x, p))
     thm!(x, b, Pc, econst!(x, a))
     good = exporttext(x)
-    bad = replace(good, "\"value\":$(x.exprs-1)" => "\"value\":$Pc"; count = 1)
+    bad = replace(good, "\"value\":$(x.exprs - 1)" => "\"value\":$Pc"; count = 1)
     @test good != bad
     @test verdict(good) == 0
     @test verdict(bad) == 1
@@ -1884,10 +1884,10 @@ end
     @test irrelevantverdict(build(firr(1, "irrelevantQ1"), firr(2, "irrelevantQ2"))) == 1
     girr(h, n) =
         (x, names) -> begin
-            proof = name!(x, h)
-            axiom!(x, proof, const1(x, names, "True"))
-            eapp!(x, const1(x, names, "Girr"), const1(x, names, "True"), econst!(x, proof), enat!(x, n))
-        end
+        proof = name!(x, h)
+        axiom!(x, proof, const1(x, names, "True"))
+        eapp!(x, const1(x, names, "Girr"), const1(x, names, "True"), econst!(x, proof), enat!(x, n))
+    end
     @test irrelevantverdict(build(girr("irrelevantH1", 7), girr("irrelevantH2", 7))) == 0
     @test irrelevantverdict(build(girr("irrelevantH1", 7), girr("irrelevantH2", 8))) == 1
 end
@@ -1941,10 +1941,10 @@ function successorenv()
     body = addnode!(e, K.Lam, ty, value)
     e.declarations[wrap] = K.Declaration(e.paramsid, addnode!(e, K.Pi, ty, ty), body, 1)
     return e,
-    K.mkconst(e, nat, levels),
-    K.mkconst(e, zero, levels),
-    K.mkconst(e, succ, levels),
-    K.mkconst(e, wrap, levels)
+        K.mkconst(e, nat, levels),
+        K.mkconst(e, zero, levels),
+        K.mkconst(e, succ, levels),
+        K.mkconst(e, wrap, levels)
 end
 # Keep one intermediate prefix to check that normalizing the whole tower did not overwrite it.
 function successortower(e, base, n, succ, wrap, pattern)

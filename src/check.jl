@@ -34,7 +34,7 @@ function check(path::AbstractString)
 end
 
 function checkargs(args)
-    if isempty(args)
+    return if isempty(args)
         check(stdin)
     elseif length(args) == 1
         check(only(args))

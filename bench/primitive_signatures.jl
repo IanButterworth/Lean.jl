@@ -19,13 +19,13 @@ function fingerprintgroup!(groups, operations, e, kind, data)
         e.fingerprints[id] = h
     end
     push!(groups, collect(path))
-    if path in OPS && h ∉ get!(Vector{String}, operations, path)
+    return if path in OPS && h ∉ get!(Vector{String}, operations, path)
         push!(operations[path], h)
     end
 end
 
 function fingerprintexport!(groups, operations, path)
-    open(path) do io
+    return open(path) do io
         return K.readexport((e, kind, data) -> fingerprintgroup!(groups, operations, e, kind, data), io)
     end
 end
@@ -41,7 +41,7 @@ function signaturetable(paths)
     end
     rows = [
         Dict("name" => collect(op), "digest" => digest) for
-        op in sort!(collect(keys(operations)); by = K.fingerprintkey) for digest in operations[op]
+            op in sort!(collect(keys(operations)); by = K.fingerprintkey) for digest in operations[op]
     ]
     return Dict("groups" => sort!(collect(groups); by = K.fingerprintkey), "operations" => rows)
 end

@@ -214,7 +214,7 @@ function certifynative!(e::ExportEnv, id, label::AbstractString)
     fuel, nomemo, alpha = e.fuel, e.nomemo, e.alpha
     budget = min(fuel - 1, 400_000)
     e.fuel, e.nomemo, e.alpha = budget, true, true
-    try
+    return try
         if certified(e, id, Symbol(label))
             e.native[id] = Symbol(label)
         end
@@ -308,9 +308,9 @@ function certifiedsub(a::Arithmetic, f)::Bool
         return false
     end
     return eq(a, pred(a.zero), a.zero) &&
-           eq(a, pred(s(a, a.x)), a.x) &&
-           eq(a, call(a, f, a.x, a.zero), a.x) &&
-           eq(a, call(a, f, a.x, s(a, a.y)), pred(call(a, f, a.x, a.y)))
+        eq(a, pred(s(a, a.x)), a.x) &&
+        eq(a, call(a, f, a.x, a.zero), a.x) &&
+        eq(a, call(a, f, a.x, s(a, a.y)), pred(call(a, f, a.x, a.y)))
 end
 function certifiedshift(a::Arithmetic, f)::Bool
     mul = get(a.e.parts, (a.e.nat[1], "mul"), 0)
@@ -323,7 +323,7 @@ end
 function certifiedcompare(a::Arithmetic, f, op::Symbol)::Bool
     _, fid, tid = a.e.bools
     return eq(a, call(a, f, a.zero, a.zero), c(a, tid)) &&
-           eq(a, call(a, f, a.zero, s(a, a.y)), c(a, op == :ble ? tid : fid)) &&
-           eq(a, call(a, f, s(a, a.x), a.zero), c(a, fid)) &&
-           eq(a, call(a, f, s(a, a.x), s(a, a.y)), call(a, f, a.x, a.y))
+        eq(a, call(a, f, a.zero, s(a, a.y)), c(a, op == :ble ? tid : fid)) &&
+        eq(a, call(a, f, s(a, a.x), a.zero), c(a, fid)) &&
+        eq(a, call(a, f, s(a, a.x), s(a, a.y)), call(a, f, a.x, a.y))
 end

@@ -64,13 +64,13 @@ function samename(p::NamePool, id::Int, k::TextKey)::Bool
     if !(@inbounds (p.parents[id] == k.parent && p.labels[id] >= 0 && p.lengths[id] == k.len))
         return false
     end
-    GC.@preserve p begin
+    return GC.@preserve p begin
         offset = @inbounds p.labels[id]
         0 == ccall(:memcmp, Cint, (Ptr{UInt8}, Ptr{UInt8}, Csize_t), pointer(p.bytes, offset + 1), k.ptr, k.len)
     end
 end
 function samename(p::NamePool, id::Int, k::NumberKey)::Bool
-    @inbounds (p.parents[id] == k.parent && p.labels[id] == -(k.value + 1))
+    return @inbounds (p.parents[id] == k.parent && p.labels[id] == -(k.value + 1))
 end
 
 # The name with this key, or zero, and the slot where it belongs.
@@ -88,6 +88,7 @@ function lookupslot(p::NamePool, tag::UInt32, k)::Tuple{Int, Int}
         end
         i = (i + 1) & mask
     end
+    return
 end
 
 function rehash!(p::NamePool)
@@ -104,6 +105,7 @@ function rehash!(p::NamePool)
         end
         p.slots[i + 1] = s
     end
+    return
 end
 
 function insertname!(p::NamePool, slot::Int, tag::UInt32, parent::Int32, label::Int, len::Int)::Int32
@@ -150,7 +152,7 @@ function internnumber!(p::NamePool, parent::Int32, value::Int)::Int32
     return insertname!(p, slot, tag, parent, -(value + 1), 0)
 end
 function internname!(p::NamePool, parent::Int32, text::String)
-    GC.@preserve text internname!(p, parent, pointer(text), sizeof(text), Val(true))
+    return GC.@preserve text internname!(p, parent, pointer(text), sizeof(text), Val(true))
 end
 
 # Lookups by (parent, component) pair; the anonymous name has no parent.

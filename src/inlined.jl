@@ -101,7 +101,7 @@ end
 
 # Compute an aligned dependency window for one node once its children can be queried.
 function syntaxwindow(e::ExportEnv, n::Node, base::Int, next::Int)::UInt64
-    if n.tag == Bound
+    return if n.tag == Bound
         i = Int(n.a) - base
         0 <= i < 64 ? UInt64(1) << i : UInt64(0)
     elseif n.tag == App
@@ -272,7 +272,7 @@ end
 # proves equality of the current forms without repeating that unfolding.
 @cycleinline function metpast(e::ExportEnv, t::Value, s::Value, pt::Value, ps::Value)::Bool
     return (!isnone(pt) && (s == pt || sameheadprobe(e, s, pt))) ||
-           (!isnone(ps) && (t == ps || sameheadprobe(e, t, ps)))
+        (!isnone(ps) && (t == ps || sameheadprobe(e, t, ps)))
 end
 # Try the arithmetic shortcuts before inspecting unfoldable heads.
 @cycleinline function deltaarithmetic(e::ExportEnv, t::Value, s::Value)::Int

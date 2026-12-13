@@ -1,12 +1,12 @@
 # Run in a fresh single-threaded process to measure first and subsequent checks.
-const startup_cpu = ccall(:clock, Clong, ()) / 1e6
+const startup_cpu = ccall(:clock, Clong, ()) / 1.0e6
 using Lean
-const loaded_cpu = ccall(:clock, Clong, ()) / 1e6
+const loaded_cpu = ccall(:clock, Clong, ()) / 1.0e6
 
 function measure(path)
     start = ccall(:clock, Clong, ())
     stats = @timed Lean.check(path)
-    cpu = (ccall(:clock, Clong, ()) - start) / 1e6
+    cpu = (ccall(:clock, Clong, ()) - start) / 1.0e6
     return (; cpu, compile_elapsed = stats.compile_time, groups = stats.value)
 end
 
