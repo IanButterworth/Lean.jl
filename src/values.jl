@@ -351,14 +351,14 @@ function inenv(i::Integer, n::Int32)
     return 0 <= i < n
 end
 # The value at de Bruijn index `i` (zero-based).
-function envget(e, env::Env, i::Integer)::Value
+@inline function envget(e, env::Env, i::Integer)::Value
     if !(inenv(i, envsize(e, env)))
         reject("free de Bruijn index")
     end
     return i >= 16 ? deepenvget(e, env, i) : envvalue(e.store.envs, env, i)
 end
 # Read the environment chain after validating the index.
-function envvalue(envs::Memory{EnvRec}, env::Env, i::Integer)::Value
+@inline function envvalue(envs::Memory{EnvRec}, env::Env, i::Integer)::Value
     j = ordinal(env)
     if i < 4
         node = @inbounds envs[j]

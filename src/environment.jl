@@ -3,9 +3,13 @@
 struct Node
     tag::TermTag
     flags::UInt8
+    uses::UInt16
     a::Int32
     b::Int32
     c::Int32
+end
+function Node(tag, flags, a, b, c)
+    return Node(tag, flags, 0, a, b, c)
 end
 function Node(tag, a, b = 0)
     return Node(tag, a, b, 0)
@@ -202,6 +206,7 @@ end
 # changing a verdict; `resetvalues!` does so when they grow large.
 struct ValueTables
     evals::Memo{Entry}
+    heads::ScopeWindow
     agrees::ScopeWindow
     closures::ScopeWindow
     alpha::AlphaJudgmentCache
@@ -267,6 +272,7 @@ const SCRATCH_SIZES = (
 function evaltables(sizes)
     return (
         Memo(sizes.evals),
+        ScopeWindow(sizes.agrees >> 2),
         ScopeWindow(sizes.agrees),
         ScopeWindow(sizes.closures),
         AlphaJudgmentCache(),
@@ -317,6 +323,7 @@ function clearmemos!(t::ValueTables)
     return clear!(t.locals)
 end
 function clearscopes!(t::ValueTables)
+    clear!(t.heads)
     clear!(t.agrees)
     clear!(t.closures)
     clear!(t.alpha)
@@ -345,6 +352,7 @@ function recyclememos!(t::ValueTables)
     return recycle!(t.inferagrees)
 end
 function recyclescopes!(t::ValueTables)
+    clear!(t.heads)
     clear!(t.agrees)
     clear!(t.closures)
     clear!(t.alpha)

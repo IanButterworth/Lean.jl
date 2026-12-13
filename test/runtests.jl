@@ -1238,6 +1238,58 @@ function addnode!(e, tag, a, b = 0)
     K.addnode!(e, length(e.nodes), K.Node(tag, a, b))
     return Int32(length(e.nodes))
 end
+@testset "shared partial applications keep the suffix in source order" begin
+    e = K.ExportEnv()
+    head = addnode!(e, K.Bound, 0)
+    x = addnode!(e, K.Bound, 1)
+    prefix = addnode!(e, K.App, addnode!(e, K.App, head, x), head)
+    a = addnode!(e, K.App, prefix, x)
+    @test e.nodes[prefix].uses == 1
+    b = addnode!(e, K.App, prefix, head)
+    root = addnode!(e, K.App, a, head)
+    @test e.nodes[prefix].uses == 2
+    @test first(K.collectargs!(e, root)) == prefix
+    @test e.exprstack[1] == head
+    @test e.exprstack[2] == x
+    @test length(e.exprstack) == 2
+    @test first(K.collectargs!(e, b)) == prefix
+    @test e.exprstack[3] == head
+    @test sizeof(K.Node) == 16
+end
+
+@testset "head memo belongs to exactly one store generation" begin
+    e = K.ExportEnv()
+    id = addnode!(e, K.ConstTerm, 7, 1)
+    head(env) = K.evalconsthead(env, id, env.nodes[id], K.IDSUB)
+    e.fuel = 100
+    original = head(e)
+    @test K.constname(e, original) == 7
+    @test head(e) == original
+    K.withscratch(e) do scratch
+        K.mksort(scratch, K.ZERO)
+        @test head(scratch) != original
+        @test K.constname(scratch, head(scratch)) == 7
+    end
+    @test head(e) == original
+    K.resetvalues!(e)
+    K.mksort(e, K.ZERO)
+    @test head(e) != original
+    @test K.constname(e, head(e)) == 7
+end
+
+@testset "incremental spine hashes respect prefix boundaries" begin
+    args = Memory{K.Value}(undef, 33)
+    for i in eachindex(args)
+        args[i] = K.Value(i * 8191)
+    end
+    seed = K.spineseed(K.Value(23))
+    whole = K.spinehash(seed, args, 1, length(args))
+    for i in 0:length(args)
+        prefix = K.spinehash(seed, args, 1, i)
+        @test K.spinehash(prefix, args, i + 1, length(args)) == whole
+    end
+end
+
 function applyall(e, head, args...)
     for arg in args
         head = K.applyval(e, head, arg)
