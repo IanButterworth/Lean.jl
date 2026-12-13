@@ -1,0 +1,49 @@
+name: Mathlib instruction benchmark
+on:
+  push:
+    branches: [bench/arena-mathlib]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore the pinned export
+        id: export
+        uses: actions/cache@v4
+        with:
+          path: Mathlib.ndjson
+          key: mathlib-f749dfd084fc0727d107c7aaded7d492cebfc0b517cfaa7337d8a7578a6c0dec
+      - name: Build the Arena input
+        if: steps.export.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          df -h .
+          sudo apt-get update -qq
+          sudo apt-get install -y elan
+          git clone --depth=1 --branch v4.36.0 https://github.com/leanprover-community/mathlib4.git "$RUNNER_TEMP/mathlib"
+          cd "$RUNNER_TEMP/mathlib"
+          test "$(git rev-parse HEAD)" = fc4f59e577feb1a4956671bc04ac18aaaf8cd842
+          lake exe cache get
+          df -h .
+          lake env leanexport Mathlib > "$GITHUB_WORKSPACE/Mathlib.ndjson"
+      - name: Verify SHA-256
+        run: echo 'f749dfd084fc0727d107c7aaded7d492cebfc0b517cfaa7337d8a7578a6c0dec  Mathlib.ndjson' | sha256sum -c -
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.14.0-beta2'
+      - name: Verify Mathlib and measure on one core
+        shell: bash
+        run: |
+          set -euo pipefail
+          opts=(-O3 --min-optlevel=3 --inline=yes --startup-file=no --threads=1 --project=.)
+          julia "${opts[@]}" -e 'using Lean'
+          cpu=$(awk '/Cpus_allowed_list/ {print $2}' /proc/self/status | cut -d, -f1 | cut -d- -f1)
+          perf=()
+          if perf stat -e instructions:u -- true 2>&1 | grep -Eq '[0-9][[:space:]]+instructions:u'; then
+            perf=(perf stat -e instructions:u)
+          fi
+          /usr/bin/time -v taskset -c "$cpu" "${perf[@]}" julia "${opts[@]}" bin/check.jl Mathlib.ndjson
