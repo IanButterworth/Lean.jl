@@ -665,8 +665,7 @@ end
 # Hash consecutive 32-bit argument handles. The word and doubleword CRC
 # operations compose identically, including when a prefix ends on an odd slot.
 @static if Sys.ARCH === :x86_64
-    crcarg(h::UInt32, x::UInt32)::UInt32 =
-        ccall("llvm.x86.sse42.crc32.32.32", llvmcall, UInt32, (UInt32, UInt32), h, x)
+    crcarg(h::UInt32, x::UInt32)::UInt32 = ccall("llvm.x86.sse42.crc32.32.32", llvmcall, UInt32, (UInt32, UInt32), h, x)
 elseif Sys.ARCH === :aarch64
     crcarg(h::UInt32, x::UInt32)::UInt32 = ccall("llvm.aarch64.crc32cw", llvmcall, UInt32, (UInt32, UInt32), h, x)
 end

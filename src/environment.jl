@@ -8,7 +8,9 @@ struct Node
     b::Int32
     c::Int32
 end
-Node(tag, flags, a, b, c) = Node(tag, flags, 0, a, b, c)
+function Node(tag, flags, a, b, c)
+    return Node(tag, flags, 0, a, b, c)
+end
 function Node(tag, a, b = 0)
     return Node(tag, a, b, 0)
 end

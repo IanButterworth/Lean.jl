@@ -8,6 +8,10 @@ jobs:
   measure:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        revision: [baseline, candidate]
     steps:
       - uses: actions/checkout@v4
       - name: Restore the pinned export
@@ -35,23 +39,17 @@ jobs:
       - uses: julia-actions/setup-julia@v2
         with:
           version: '1.14.0-beta2'
-      - name: Verify Mathlib and measure on one core
-        shell: bash
+      - name: Select source revision
+        if: matrix.revision == 'baseline'
         run: |
-          set -euo pipefail
-          opts=(-O3 --min-optlevel=3 --inline=yes --startup-file=no --threads=1 --project=.)
-          julia "${opts[@]}" -e 'using Lean'
-          cpu=$(awk '/Cpus_allowed_list/ {print $2}' /proc/self/status | cut -d, -f1 | cut -d- -f1)
-          if ! perf --version; then
-            sudo apt-get update -qq
-            sudo apt-get install -y linux-tools-common "linux-tools-$(uname -r)" || true
-          fi
-          perf stat -e instructions:u -- true || true
-          perf=()
-          if perf stat -e instructions:u -- true 2>&1 | grep -Eq '[0-9][[:space:]]+instructions:u'; then
-            perf=(perf stat -e instructions:u)
-          fi
-          /usr/bin/time -v taskset -c "$cpu" "${perf[@]}" julia "${opts[@]}" bin/check.jl Mathlib.ndjson
+          git fetch --depth=1 origin bec24630feb71ac06bd66d97812c462a7c46decd
+          git restore --source=FETCH_HEAD src
+      - name: Precompile with the same instruction set on both runners
+        run: |
+          lscpu
+          export JULIA_CPU_TARGET=haswell
+          echo "JULIA_CPU_TARGET=$JULIA_CPU_TARGET" >> "$GITHUB_ENV"
+          julia -Chaswell -O3 --min-optlevel=3 --inline=yes --startup-file=no --threads=1 --project=. -e 'using Lean'
       - name: Measure translated instruction counts without relying on PMU access
         shell: bash
         run: |
@@ -66,7 +64,7 @@ jobs:
             -ldrx -ldrreg -ldrmgr -ldynamorio
           cpu=$(awk '/Cpus_allowed_list/ {print $2}' /proc/self/status | cut -d, -f1 | cut -d- -f1)
           taskset -c "$cpu" "$D/bin64/drrun" -root "$D" -c "$D/count.so" -- "$(command -v julia)" \
-            -O3 --min-optlevel=3 --inline=yes --startup-file=no --threads=1 --project=. bin/check.jl Mathlib.ndjson \
+            -Chaswell --compiled-modules=strict -O3 --min-optlevel=3 --inline=yes --startup-file=no --threads=1 --project=. bin/check.jl Mathlib.ndjson \
             2>blocks.log || { head -50 blocks.log; exit 1; }
           grep ^Total blocks.log
           python3 bench/blocks.py blocks.log
