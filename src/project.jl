@@ -100,7 +100,7 @@ function namecomponent(part::AbstractString)
 end
 
 function nameparts(name::AbstractString)
-    if isempty(name) || startswith(name, "-")
+    if isempty(name) || startswith(name, "-") || occursin(r"[\r\n\x00]", name)
         throw(ArgumentError("expected a Lean name, got $(repr(name))"))
     end
     return NamePart[namecomponent(p) for p in eachsplit(name, r"\.(?![^«»]*»)")]
@@ -149,6 +149,10 @@ A missing or unexported requested declaration throws `ArgumentError`.
 """
 function import_module(project::Project, name::AbstractString, declarations::AbstractString...)
     env, groups = checkexport(exportcmd(project, name, declarations))
+    return checkedmodule(name, env, groups, declarations)
+end
+
+function checkedmodule(name, env, groups, declarations)
     m = ImportedModule(String(name), env, groups)
     for decl in declarations
         if !haskey(m, decl)

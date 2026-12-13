@@ -25,6 +25,7 @@ end
     @test_throws ArgumentError Lean.check(project, "--export-unsafe")
     @test_throws ArgumentError Lean.check(project, "Foo", "--")
     @test_throws ArgumentError Lean.check(project, "Foo", "Foo..bar")
+    @test_throws ArgumentError Lean.nameparts("Foo.«one\ntwo»")
     @test Lean.nameparts("α.«a.b».15.«2»") == ["α", "a.b", 15, "2"]
 end
 

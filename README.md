@@ -86,6 +86,81 @@ The standalone NDJSON checker and its package tests require only Julia.
 Run the additional integration tests from the Lean.jl repository with
 `julia --startup-file=no --project=. test/lake.jl` and Lean 4.36.0 on `PATH`.
 
+## Keep Lean running inside Julia
+
+The experimental embedded frontend uses the official **Lean 4.36.0** release
+on 64-bit Linux. It requires a host C compiler (`cc`), POSIX threads and the
+release's headers and libraries. The first `Lean.Environment` call builds a
+small shared library in the Julia depot. Later processes reuse that library.
+Ordinary package loading and the subprocess API never compile this bridge.
+
+From the demo project above, in a fresh Julia process:
+
+```julia
+using Lean
+
+p = Lean.build()
+base = Lean.Environment(p, "Demo")
+a = Lean.elaborate(base, "def answer : Nat := 42")
+b = Lean.elaborate(a, "theorem correct : answer = 42 := by rfl")
+Lean.elaborate(b, "#check correct\n#eval hello")
+haskey(base, "answer")             # false
+haskey(b, "correct")               # true
+m = Lean.snapshot(b, "correct")    # Julia checks the dependency closure
+haskey(m, "answer")                # true
+Lean.check(b, "correct")           # recheck and return only the count
+```
+
+Supply module names when constructing the base environment. With no names,
+Lean uses its default prelude. Each elaboration accepts commands, returns a new
+environment and leaves its input usable. Errors throw `Lean.ElaborationError`.
+The live environment uses Lean's own kernel. Only `snapshot` and `check` send
+selected declarations to the independent Julia kernel. The selected NDJSON
+export is buffered in memory.
+
+**Use only trusted projects and source code.** Commands can perform IO or
+terminate the Julia process. The embedded runtime shares Julia's working
+directory. It pins one project and one ordered set of imports per process,
+including their initializers and mapped regions. Constructing the same base
+again returns the original snapshot. Restart Julia after rebuilding imports
+or when switching projects or import lists. For isolated evaluations use
+`Lean.elaborate(p, source)` or the `lean"..."` literal.
+
+### Incremental editing
+
+```julia
+session = Lean.Session(base; capacity = 4)
+v1 = Lean.update!(session, "Work.lean", "def n := 41\n#eval n")
+v2 = Lean.update!(session, "Work.lean", "def n := 41\n#eval n + 1")
+Lean.profile(session)
+empty!(session)
+```
+
+Each update supplies the whole document body. The filename identifies an
+independent document, with all documents starting from the same base. Lean's
+incremental frontend decides which commands can be reused. Unchanged commands
+may skip side effects. Use `Lean.elaborate(base, source)` for fresh execution.
+Failed edits leave the last successful revision available.
+
+The session uses measured execution time and recent edit frequency to decide
+which documents to retain. Capacity bounds the number of cached documents.
+Snapshots held by Julia variables can outlive cache eviction. `Lean.profile`
+reports successful revisions, failures, warm starts, evictions, total time in
+successful calls (nanoseconds) and the retained filenames. A warm start means
+that Lean received a previous snapshot, even if it had to reprocess every command.
+
+Run the following commands in the Lean.jl repository with the toolchain selected:
+
+```sh
+julia --startup-file=no --threads=4 --project=. test/frontend.jl
+julia --startup-file=no --project=. bench/frontend.jl
+```
+
+The benchmark checks the result of each edit and compares nine timed revisions
+after one warm-up per path. It measures the latency of changing a definition
+after 25 proofs. It excludes project building and reports resident environment
+setup separately. `Lean.build` still delegates project builds to Lake.
+
 ## Single-thread benchmarks
 
 Both checkers verified the same complete Mathlib export in fresh processes

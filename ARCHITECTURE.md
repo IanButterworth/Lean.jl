@@ -64,7 +64,7 @@ See [environment.jl](src/environment.jl) for the store layout and [declarations.
 ## 5. External Integrations / APIs
 
 [project.jl](src/project.jl) runs Lake in a child process with the project's working directory.
-`Lean.build` delegates build planning and execution to Lake. Each `Lean.elaborate` call runs
+`Lean.build` delegates build planning and execution to Lake. Each `Lean.elaborate(project, source)` call runs
 the official elaborator in a fresh process. `Lean.import_module` streams a built module's
 `leanexport` output through the same checker as the file API and retains its `ExportEnv`.
 It verifies that every requested declaration reached the checked table, since the exporter
@@ -76,6 +76,31 @@ only the count. See the [project examples](README.md#build-a-lean-project-from-j
 - **CLI:** `julia --project=. bin/check.jl [export.ndjson]` reads stdin when the path is omitted. Exit codes are `0` accepted, `1` rejected, `2` unsupported or resource-limited, and `3` internal error.
 - **Lean Kernel Arena:** [bench/arena.jl](bench/arena.jl) checks Arena good/bad NDJSON cases against expected verdicts. The [Arena submission](https://github.com/leanprover/lean-kernel-arena/pull/430) is linked from the README.
 
+### Embedded frontend
+
+[The Julia loader](src/native.jl) asks Lake for the project search path and
+toolchain. It checks the Lean revision before compiling and loading the
+[Lean adapter](native/JuliaLean.lean) and [C shim](native/bridge.c).
+The shim serializes synchronous requests on a native thread with a dedicated
+stack. All reference-count operations on opaque Lean snapshots, including
+releases from Julia finalizers, run there. Julia owns the returned output buffers.
+
+[Environment](src/frontend.jl) shares one imported command state across
+immutable branches. The adapter collects Lean diagnostics and uses
+`Lean.Elab.IO.processCommandsIncrementally` for elaboration. It lazily indexes
+imported recursors once and adds each branch's local recursors when exporting
+a selection. The Julia checker always receives a fresh, complete dependency
+closure and verifies the presence of each requested root.
+
+[Session](src/session.jl) offers the last successful snapshot for a given
+document to Lean. Every successful revision multiplies existing scores by
+0.75 and credits the edited document with its peak observed latency. A full
+cache admits a new document if its score reaches the lowest retained score.
+This lets infrequent entries age out and preserves the measured cost of an
+expensive document even when its recent incremental edits are cheap.
+These scores affect retention only. Neither proof acceptance nor Julia
+kernel evaluation depends on the profile.
+
 ## 6. Deployment & Infrastructure
 
 The package and CLI run locally under Julia; there is no hosted deployment defined here. [flake.nix](flake.nix) supplies a development shell with Julia 1.14.0-beta2, elan, and perf for aarch64 and x86-64 Linux. [GitHub Actions](.github/workflows/ci.yml) runs tests on Julia 1.12.6 and, in the Nix shell, checks formatting and runs package tests. The CLI writes errors to standard error; benchmarking and profiling utilities are in [bench/](bench/).
@@ -86,12 +111,19 @@ Use the project API only with trusted projects and source strings. Lake configur
 dependencies and Lean commands can run code with the user's privileges. Checking an
 existing NDJSON file or stream never starts Lake.
 
+The embedded frontend loads native code into Julia. Lean initializers can keep
+global references into imported modules, so the runtime and base import graph
+stay live for the process lifetime. The project directory determines module
+resolution. IO in embedded snippets uses Julia's process working directory.
+
 The export is input to a checker, not proof of its own validity: parsing, declaration checking, inference, conversion, reduction, and the Julia runtime form part of the trust boundary. Unsafe or partial declarations are not checked; safe declarations referring to them are rejected, and otherwise the export is declined. Resource limits can also produce a decline, not acceptance. Some optimized numeral reductions are enabled only when checked definitions and dependencies match accepted fingerprints in [primitive_signatures.toml](src/primitive_signatures.toml). A successful check establishes the checker's verdict for the supplied export, not authentication of its origin.
 
 ## 8. Development & Testing Environment
 
 Run `julia --startup-file=no --project=. test/lake.jl` with Lean 4.36.0 to exercise
-both TOML and Lean DSL projects. These tests are separate from the Julia-only package tests.
+both TOML and Lean DSL projects. Run `test/frontend.jl` separately in a fresh Julia
+process for the native interface. See [the embedded examples](README.md#keep-lean-running-inside-julia)
+for requirements. Both suites are separate from the Julia-only package tests.
 
 Julia 1.12.6 or later is required. See the [quick start](README.md#quick-start) for entering `nix develop`, generating an export, and running the checker. Focused tests and fixtures are in [test/](test/); run package tests with `julia --project=. -e 'using Pkg; Pkg.test()'`. CI also runs `julia --startup-file=no --project=. test/runtests.jl` on the minimum Julia version. The separate [tools project](tools/Project.toml) provides Runic and JETLS. Run `julia --startup-file=no --project=tools tools/format.jl` to format Julia files in place and check the style rules. CI runs `julia --startup-file=no --project=tools tools/format.jl --check` after instantiation. See [AGENTS.md](AGENTS.md) for style and diagnostic policies.
 

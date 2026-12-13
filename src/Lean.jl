@@ -1,5 +1,6 @@
 module Lean
 
+using Libdl: Libdl
 using TOML: TOML
 using SHA: sha256
 
@@ -51,6 +52,9 @@ include("fuel_recursion.jl")
 include("primitive_signatures.jl")
 include("check.jl")
 include("project.jl")
+include("native.jl")
+include("frontend.jl")
+include("session.jl")
 include("workload.jl")
 
 end # module Lean
