@@ -522,7 +522,7 @@ function mutualindices(e::ExportEnv, result, family, vars, ids)
     return args
 end
 
-# Container specializations may depend on family parameters and lambda-bound
+# Container specializations may depend on family parameters and locally bound
 # variables. Constructor fields cannot escape into an auxiliary motive.
 function containerparameter(e::ExportEnv, v, allowed, families, ids)
     v = force(e, v)
@@ -536,15 +536,17 @@ function containerparameter(e::ExportEnv, v, allowed, families, ids)
     if isvar(e, v)
         return any(x -> v == x, allowed)
     end
-    if islambda(e, v)
-        return containerlambda(e, v, allowed, families, ids)
+    if isbinder(e, v)
+        return containerbinder(e, v, allowed, families, ids)
     elseif isapp(e, v)
         return containerapp(e, v, allowed, families, ids)
     end
     return issort(e, v) || isconst(e, v)
 end
 
-function containerlambda(e::ExportEnv, v, allowed, families, ids)
+# In both a Pi and a lambda, check the domain without recursive occurrences
+# before opening the body with a fresh local allowed only under this binder.
+function containerbinder(e::ExportEnv, v, allowed, families, ids)
     dom = force(e, binderdom(e, v))
     if any(id -> mentions(e, dom, id), ids)
         return false
