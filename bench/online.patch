@@ -1,0 +1,18 @@
+diff --git a/src/convert.jl b/src/convert.jl
+index ad45824..c833b41 100644
+--- a/src/convert.jl
++++ b/src/convert.jl
+@@ -535,8 +535,13 @@ function probeargs(e::ExportEnv, t::Value, s::Value)::Bool
+     if e.fuel > 1 && probeskipped(e, constname(e, apphead(e, t))) && boundedunfoldcompare(e, t, s)
+         return true
+     end
++    before = e.fuel
+     r = probe(e, t, s)
+     if r == 0 && !e.nomemo
++        cost = before - e.fuel
++        if cost >= 16
++            penalizeprobes!(e, constname(e, apphead(e, t)), UInt32(min(16, cost ÷ 16)))
++        end
+         putflag!(e, Val(:failures), key, h, true)
+     end
+     return r == 1

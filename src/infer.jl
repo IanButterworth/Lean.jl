@@ -43,7 +43,7 @@ end
     if alphaactive(e)
         return inferbinderalpha(e, id, n, env, sub, check, key, h)
     end
-    return infertrimmed(e, id, n, env, sub, check, key, h)
+    return inferdirect(e, id, n, env, sub, check, key, h)
 end
 
 @noinline function inferbinderalpha(
@@ -60,23 +60,14 @@ end
     if !(isnone(known))
         return known
     end
-    value = infertrimmed(e, id, n, env, sub, check, key, h)
+    value = inferdirect(e, id, n, env, sub, check, key, h)
     return alpharemember!(e, alphakey, slot, id, env, value)
 end
 
-# A binder reads only some slots of its scope, and scopes agreeing on them share one result.
-function infertrimmed(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, check::Bool, key::Key, h::UInt64)
-    inner = (n.tag in (Lam, Pi, LetTerm) && !isclosed(n)) ? trim(e, env, id) : env
-    if inner == env
-        known = inferstore!(e, key, h, infernode(e, id, n, isclosed(n) ? EMPTY : env, sub, check), check)
-    else
-        key2, h2 = evalkey(n, id, inner, infersub(e, n, sub, check))
-        known = check ? getvalue(e, Val(:checked), key2, h2) : getvalue(e, Val(:inferred), key2, h2)
-        if isnone(known)
-            (known = inferstore!(e, key2, h2, infernode(e, id, n, inner, sub, check), check))
-        end
-    end
-    return known
+# The inference key already describes the caller's scope. A closed term uses the empty scope.
+function inferdirect(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, check::Bool, key::Key, h::UInt64)
+    ty = infernode(e, id, n, isclosed(n) ? EMPTY : env, sub, check)
+    return inferstore!(e, key, h, ty, check)
 end
 function inferstore!(e::ExportEnv, key::Key, h::UInt64, v::Value, check::Bool)::Value
     return check ? putvalue!(e, Val(:checked), key, h, v) : putvalue!(e, Val(:inferred), key, h, v)

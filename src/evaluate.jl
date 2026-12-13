@@ -288,7 +288,8 @@ function evalkey(n::Node, id::Int32, env::Env, sub::Int32)
 end
 @cycleinline function closure(e::ExportEnv, n::Node, env::Env, sub::Int32, pi::Bool)::Value
     dom = pi ? @evaluate(e, n.a, env, sub) : delayed(e, n.a, env, sub)
-    return mkbinder(e, pi, false, n.b, dom, env, sub)
+    parent = (pi && (@inbounds e.facts[n.b]).support <= 1) ? EMPTY : env
+    return mkbinder(e, pi, false, n.b, dom, parent, sub)
 end
 
 @cycleinline function evalnode(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32)::Value
@@ -333,7 +334,7 @@ end
     if !(isclosed(n) || !isempty(env))
         reject("free de Bruijn index")
     end
-    if !isclosed(n) && (n.tag == Lam || n.tag == Pi)
+    if !isclosed(n) && n.tag == Lam
         if alphaactive(e)
             return evalbinderalpha(e, id, n, env, sub, key, h)
         end
