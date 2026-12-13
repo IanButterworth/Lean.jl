@@ -8,16 +8,30 @@ jobs:
   measure:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2]
     steps:
       - uses: actions/checkout@v4
+      - name: Check whether this VM exposes a hardware instruction counter
+        id: probe
+        shell: bash
+        run: |
+          lscpu
+          sudo perf stat -e instructions:u -- true || true
+          if sudo perf stat --no-big-num -x , -e instructions:u -- true 2>&1 | grep -Eq '^[0-9]+,'; then
+            echo 'available=true' >> "$GITHUB_OUTPUT"
+          fi
       - name: Restore the pinned export
+        if: steps.probe.outputs.available == 'true'
         id: export
         uses: actions/cache/restore@v4
         with:
           path: Mathlib.ndjson
           key: mathlib-f749dfd084fc0727d107c7aaded7d492cebfc0b517cfaa7337d8a7578a6c0dec
       - name: Build the Arena input
-        if: steps.export.outputs.cache-hit != 'true'
+        if: steps.probe.outputs.available == 'true' && steps.export.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -31,35 +45,38 @@ jobs:
           df -h .
           lake env leanexport Mathlib > "$GITHUB_WORKSPACE/Mathlib.ndjson"
       - name: Verify SHA-256
+        if: steps.probe.outputs.available == 'true'
         run: echo 'f749dfd084fc0727d107c7aaded7d492cebfc0b517cfaa7337d8a7578a6c0dec  Mathlib.ndjson' | sha256sum -c -
       - uses: julia-actions/setup-julia@v2
+        if: steps.probe.outputs.available == 'true'
         with:
           version: '1.14.0-beta2'
-      - name: Prepare the QEMU 7.2 instruction counter
-        run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y libcapstone4 liburing2
-          ls /sys/bus/event_source/devices
-          sudo perf stat -e instructions:u -- true || true
-          mkdir -p "$RUNNER_TEMP/qemu"
-          cd "$RUNNER_TEMP/qemu"
-          curl -fLsS --retry 3 https://deb.debian.org/debian/pool/main/q/qemu/qemu-user_7.2+dfsg-7+deb12u18+b3_amd64.deb -o qemu.deb
-          dpkg-deb -x qemu.deb .
-          echo 'dfee81b0b7c5b943a0dc52308bccda8fcfcdf2e92f6563bbdac66e1d3eee118a  usr/bin/qemu-x86_64' | sha256sum -c -
-          curl -fLsS --retry 3 https://raw.githubusercontent.com/qemu/qemu/v7.2.0/include/qemu/qemu-plugin.h -o qemu-plugin.h
-          echo '19f277b037d05a8bcb5069f2f81a465d177208e5903048a915c56627d4c3748e  qemu-plugin.h' | sha256sum -c -
-          gcc -shared -fPIC -O2 -I. -o count.so "$GITHUB_WORKSPACE/bench/qemu-count.c"
-          usr/bin/qemu-x86_64 -cpu max -plugin ./count.so /bin/true
-      - name: Count guest instructions on the complete export
+      - name: Measure both Lean.jl revisions and single-threaded nano-lean
+        if: steps.probe.outputs.available == 'true'
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD:src)" = 731a8e95045b5b5a4e9a26c42efa2d5f8c056b3a
-          export JULIA_CPU_TARGET=nehalem
-          opts=(-Cnehalem -O3 --min-optlevel=3 --inline=yes --startup-file=no --threads=1 --project=.)
-          julia "${opts[@]}" -e 'using Lean'
           cpu=$(awk '/Cpus_allowed_list/ {print $2}' /proc/self/status | cut -d, -f1 | cut -d- -f1)
-          Q="$RUNNER_TEMP/qemu"
-          /usr/bin/time -v taskset -c "$cpu" "$Q/usr/bin/qemu-x86_64" -cpu max -plugin "$Q/count.so" \
-            "$(command -v julia)" "${opts[@]}" --compiled-modules=strict bin/check.jl Mathlib.ndjson
+          echo "CPU $cpu"
+          # Only perf needs privileges. Drop to the runner before exec, identically for all runs.
+          measure() {
+            sudo taskset -c "$cpu" perf stat --no-big-num -x , -e instructions:u -- \
+              /usr/bin/setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --reset-env -- "$@"
+          }
+          measure /usr/bin/true
+          git fetch --depth=1 origin bec24630feb71ac06bd66d97812c462a7c46decd
+          git worktree add --detach "$RUNNER_TEMP/original" FETCH_HEAD
+          for path in "$GITHUB_WORKSPACE" "$RUNNER_TEMP/original"; do
+            echo "Checking $path"
+            opts=(-O3 --min-optlevel=3 --inline=yes --startup-file=no --threads=1 --project="$path")
+            julia "${opts[@]}" -e 'using Lean'
+            measure "$(command -v julia)" "${opts[@]}" "$path/bin/check.jl" "$GITHUB_WORKSPACE/Mathlib.ndjson"
+          done
+          git clone --depth 1 --branch v0.4.7 https://github.com/sdiehl/nano-lean.git "$RUNNER_TEMP/nano"
+          cd "$RUNNER_TEMP/nano"
+          test "$(git rev-parse HEAD)" = e2ebd9740da8b5e83b4acae5ab4323d4652c1087
+          rustup component add llvm-tools-preview
+          scripts/pgo.sh
+          echo "Checking with nano-lean"
+          measure "$PWD/target/release/nl-fast" "$GITHUB_WORKSPACE/Mathlib.ndjson" -j 1 --no-cache
