@@ -1,12 +1,9 @@
-# Regenerate src/primitive_signatures.toml from exports of the arithmetic operations and
+# Regenerate src/primitive_signatures.toml from exports of the Int operations and
 # `ite` for every supported Lean release (see README). Write to a temporary file first.
 using Lean: Lean
 using TOML: TOML
 const K = Lean
-const NAT_OPS = ("div", "mod", "gcd", "land", "lor", "xor", "shiftLeft", "shiftRight")
-const INT_OPS = ("add", "sub", "mul", "neg")
-const OPS =
-    Set(K.NamePart[type, op] for (type, operations) in (("Nat", NAT_OPS), ("Int", INT_OPS)) for op in operations)
+const OPS = Set(K.NamePart["Int", op] for op in ("add", "sub", "mul", "neg"))
 push!(OPS, K.NamePart["ite"])
 
 # Record the group path of each declaration and the digest of each primitive operation.

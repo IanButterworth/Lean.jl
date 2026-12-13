@@ -279,12 +279,13 @@ end
 
 # Both operands precede the next dense ID. Their cached flags combine in the
 # same way as the corresponding expression facts.
-function pushdenseapp!(e::ExportEnv, fn::Int, arg::Int)
+@inline function pushdenseapp!(e::ExportEnv, fn::Int, arg::Int)
     f, a = Int32(fn + 1), Int32(arg + 1)
     @inbounds begin
         fnode, anode = e.nodes[f], e.nodes[a]
         ff, af = e.facts[f], e.facts[a]
     end
+    recordprefix!(e, f, fnode)
     facts = ExprFacts(ff.mask | af.mask, max(ff.support, af.support), ff.leveldependent | af.leveldependent)
     spine = min(shortspinelength(fnode) + 0x01, SPINE_LIMIT)
     closed = fnode.flags & anode.flags & CLOSED

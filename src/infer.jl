@@ -43,7 +43,7 @@ end
     if alphaactive(e)
         return inferbinderalpha(e, id, n, env, sub, check, key, h)
     end
-    return infertrimmed(e, id, n, env, sub, check, key, h)
+    return inferdirect(e, id, n, env, sub, check, key, h)
 end
 
 @noinline function inferbinderalpha(
@@ -60,23 +60,14 @@ end
     if !(isnone(known))
         return known
     end
-    value = infertrimmed(e, id, n, env, sub, check, key, h)
+    value = inferdirect(e, id, n, env, sub, check, key, h)
     return alpharemember!(e, alphakey, slot, id, env, value)
 end
 
-# A binder reads only some slots of its scope, and scopes agreeing on them share one result.
-function infertrimmed(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, check::Bool, key::Key, h::UInt64)
-    inner = (n.tag in (Lam, Pi, LetTerm) && !isclosed(n)) ? trim(e, env, id) : env
-    if inner == env
-        known = inferstore!(e, key, h, infernode(e, id, n, isclosed(n) ? EMPTY : env, sub, check), check)
-    else
-        key2, h2 = evalkey(n, id, inner, infersub(e, n, sub, check))
-        known = check ? getvalue(e, Val(:checked), key2, h2) : getvalue(e, Val(:inferred), key2, h2)
-        if isnone(known)
-            (known = inferstore!(e, key2, h2, infernode(e, id, n, inner, sub, check), check))
-        end
-    end
-    return known
+# The inference key already describes the caller's scope. A closed term uses the empty scope.
+function inferdirect(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, check::Bool, key::Key, h::UInt64)
+    ty = infernode(e, id, n, isclosed(n) ? EMPTY : env, sub, check)
+    return inferstore!(e, key, h, ty, check)
 end
 function inferstore!(e::ExportEnv, key::Key, h::UInt64, v::Value, check::Bool)::Value
     return check ? putvalue!(e, Val(:checked), key, h, v) : putvalue!(e, Val(:inferred), key, h, v)
@@ -89,23 +80,100 @@ function checkedtype(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32)::Va
     key, h = evalkey(n, id, env, infersub(e, n, IDSUB, true))
     return getvalue(e, Val(:checked), key, h)
 end
-function inferspine(e::ExportEnv, id::Int32, env::Env, sub::Int32, check::Bool)::Value
-    base = length(e.exprstack)
+# Record one observation without allocating a Pi. A second use of the same
+# binder and argument requests a real cached instantiation. The observation
+# has no value handle in its low word, so every other lookup treats it as a miss.
+@inline function coldpi(e::ExportEnv, p::Value, x::Value)
+    key = nodeword(ordinal(p), ordinal(x))
+    h = scopehash(key)
+    if !iszero(memoget(e.tables.insts, key, h))
+        return false
+    end
+    scopeput!(e.tables.insts, key, h, UInt64(1) << 32)
+    return true
+end
+@inline function fusible(e, p, x, r, body)
+    return body.tag == Pi && !r.typed && e.probefuel < 0 && !e.alpha &&
+        readszero(body) && coldpi(e, p, x)
+end
+@cycleinline function spinearg(e, arg, env, sub, check, dom, body)
+    n = @inbounds e.nodes[arg]
+    if n.tag == Bound
+        v = envget(e, env, n.a)
+        if check && !(@defeq(e, boundtype(e, v), dom))
+            mismatch(arg)
+        end
+        return readszero(body) ? v : UNUSED
+    end
+    if check
+        checkargtype(e, n, arg, env, sub, dom)
+    end
+    return readszero(body) ? @evaluate(e, arg, env, sub, n) : UNUSED
+end
+@inline function finishpi(e, id, capture, sub, x, n)
+    if n.tag == Bound
+        return instbound(e, n.a, capture, x)
+    end
+    parent = isclosed(n) ? EMPTY : pushenv(e, capture, x)
+    return @evaluate(e, id, parent, sub, n)
+end
+# Check every domain under the accumulated substitution, without allocating
+# the intervening Pi closures. The caller's argument scope is kept separate.
+function followpis(e, r, n, x, i, base, env, sub, check)
+    capture = Env(r.c)
+    while true
+        tick!(e)
+        capture = isclosed(n) ? EMPTY : pushenv(e, capture, x)
+        dom = @evaluate(e, n.a, capture, r.d)
+        body = @inbounds e.nodes[n.b]
+        x = @spinearg(e, e.exprstack[i], env, sub, check, dom, body)
+        i -= 1
+        if i == base || body.tag != Pi
+            return finishpi(e, n.b, capture, r.d, x, body), i
+        end
+        n = body
+    end
+    return
+end
+@cycleinline function consumeargs(e, t, i, base, env, sub, check)
+    while i > base
+        p = @topi(e, t)
+        r = rec(e, p)
+        body = @inbounds e.nodes[r.a]
+        x = @spinearg(e, e.exprstack[i], env, sub, check, Value(r.b), body)
+        i -= 1
+        if i > base && fusible(e, p, x, r, body)
+            t, i = followpis(e, r, body, x, i, base, env, sub, check)
+        else
+            t = @instpi(e, p, x)
+        end
+    end
+    return t
+end
+# Stop at a shared partial application and reuse its checked type. Saturated
+# lengths stay iterative, so the additional recursion is bounded per spine.
+@inline function collectargs!(e::ExportEnv, id::Int32)
     n = @inbounds e.nodes[id]
     while n.tag == App
         pushstack!(e, Val(:exprstack), n.b)
         id = n.a
         n = @inbounds e.nodes[id]
+        if n.uses >= 2 && shortspinelength(n) < SPINE_LIMIT
+            break
+        end
     end
+    return id, n
+end
+function inferspine(e::ExportEnv, id::Int32, env::Env, sub::Int32, check::Bool)::Value
+    base = length(e.exprstack)
+    id, n = collectargs!(e, id)
     last = length(e.exprstack)
     if check && n.tag == Lam
         t, last = inferredex(e, id, n, env, sub, e.exprstack[last]), last - 1
     else
         t = @infer(e, id, env, sub, check)
     end
-    for i in last:-1:(base + 1)
-        t = inferarg(e, t, e.exprstack[i], env, sub, check)
-    end
+    t = @consumeargs(e, t, last, base, env, sub, check)
     truncate!(e.exprstack, base)
     return t
 end
@@ -149,9 +217,7 @@ end
         h::UInt64,
     )::Value
     v = alphaactive(e) ? inferopenalpha(e, id, n, env, sub, check) : @infernode(e, id, n, env, sub, check)
-    if memoput!(table(e, Val(:inferagrees)), key, h, UInt64(word(env)) << 32 | word(v))
-        growtable!(e, Val(:inferagrees))
-    end
+    scopeput!(e.tables.inferagrees, key, h, UInt64(word(env)) << 32 | word(v))
     return v
 end
 
@@ -163,7 +229,7 @@ function inferopen(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, check
     end
     key = nodeword(id, infersub(e, n, sub, check)) | (UInt64(check) << 63)
     h = scopehash(key)
-    last = memoget(table(e, Val(:inferagrees)), key, h)
+    last = memoget(e.tables.inferagrees, key, h)
     if !iszero(last)
         previous = Env(last >> 32)
         if previous == env
@@ -351,28 +417,8 @@ end
 
 # A failed argument check, reported out of line.
 @noinline mismatch(arg::Int32) = reject("type mismatch at expression $(arg - 1)")
-function inferarg(e::ExportEnv, t::Value, arg::Int32, env::Env, sub::Int32, check::Bool)::Value
-    fields = rec(e, t)
-    p = (fields.kind == KBINDER && fields.pi) ? t : reducetopi(e, t)
-    fields = p == t ? fields : rec(e, p)
-    if check
-        n = @inbounds e.nodes[arg]
-        if n.tag == Bound
-            v = envget(e, env, n.a)
-            if !(@defeq(e, boundtype(e, v), Value(fields.b)))
-                mismatch(arg)
-            end
-            return @instpi(e, p, readszero(@inbounds e.nodes[fields.a]) ? v : UNUSED)
-        end
-        checkargtype(e, n, arg, env, sub, Value(fields.b))
-    end
-    if !(readszero(@inbounds e.nodes[fields.a]))
-        return @instpi(e, p, UNUSED)
-    end
-    return @instpi(e, p, @evaluate(e, arg, env, sub))
-end
 # A non-variable argument must have the expected domain; lambdas are checked against it directly.
-function checkargtype(e::ExportEnv, n::Node, arg::Int32, env::Env, sub::Int32, want::Value)::Nothing
+@inline function checkargtype(e::ExportEnv, n::Node, arg::Int32, env::Env, sub::Int32, want::Value)::Nothing
     if n.tag == Lam && ispi(e, want)
         if !(checklambda(e, arg, env, sub, want))
             mismatch(arg)

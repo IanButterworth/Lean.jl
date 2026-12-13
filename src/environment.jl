@@ -3,9 +3,13 @@
 struct Node
     tag::TermTag
     flags::UInt8
+    uses::UInt16  # Number of function-position references, saturated at two.
     a::Int32
     b::Int32
     c::Int32
+end
+function Node(tag, flags, a, b, c)
+    return Node(tag, flags, 0, a, b, c)
 end
 function Node(tag, a, b = 0)
     return Node(tag, a, b, 0)
@@ -202,6 +206,7 @@ end
 # changing a verdict; `resetvalues!` does so when they grow large.
 struct ValueTables
     evals::Memo{Entry}
+    heads::ScopeWindow
     agrees::ScopeWindow
     closures::ScopeWindow
     alpha::AlphaJudgmentCache
@@ -215,16 +220,17 @@ struct ValueTables
     rules::Memo{Entry}
     verdicts::Memo{Entry}
     failures::Memo{Entry}
-    insts::PairMemo
+    insts::ScopeWindow
     locals::Memo{Entry}
     checked::Memo{Entry}
     inferred::Memo{Entry}
-    inferagrees::Memo{ScopeSlot}
+    inferagrees::ScopeWindow
 end
 # Capacity, in slots, of every sized table in a `ValueTables`.
 const DURABLE_SIZES = (
     evals = 1 << 17,
-    agrees = 1 << 20,
+    heads = 1 << 20,
+    agrees = 1 << 22,
     closures = 1 << 18,
     envs = 1 << 16,
     trims = 1 << 16,
@@ -236,15 +242,16 @@ const DURABLE_SIZES = (
     rules = 1 << 10,
     verdicts = 1 << 14,
     failures = 1 << 10,
-    insts = 1 << 14,
+    insts = 1 << 22,
     locals = 1 << 10,
     checked = 1 << 15,
     inferred = 1 << 15,
-    inferagrees = 1 << 15,
+    inferagrees = 1 << 22,
 )
 # Scratch tables are cleared after every inductive or quotient group.
 const SCRATCH_SIZES = (
     evals = 1 << 11,
+    heads = 1 << 10,
     agrees = 1 << 12,
     closures = 1 << 10,
     envs = 1 << 16,
@@ -257,7 +264,7 @@ const SCRATCH_SIZES = (
     rules = 1 << 6,
     verdicts = 1 << 10,
     failures = 1 << 6,
-    insts = 1 << 14,
+    insts = 1 << 11,
     locals = 1 << 8,
     checked = 1 << 10,
     inferred = 1 << 7,
@@ -267,6 +274,7 @@ const SCRATCH_SIZES = (
 function evaltables(sizes)
     return (
         Memo(sizes.evals),
+        ScopeWindow(sizes.heads),
         ScopeWindow(sizes.agrees),
         ScopeWindow(sizes.closures),
         AlphaJudgmentCache(),
@@ -285,18 +293,31 @@ function checkingmemos(sizes)
         Memo(sizes.rules),
         Memo(sizes.verdicts),
         Memo(sizes.failures),
-        PairMemo(sizes.insts),
+        ScopeWindow(sizes.insts),
         Memo(sizes.locals),
         Memo(sizes.checked),
         Memo(sizes.inferred),
-        Memo{ScopeSlot}(sizes.inferagrees),
+        ScopeWindow(sizes.inferagrees),
     )
 end
 function ValueTables(sizes)
     return ValueTables(evaltables(sizes)..., checkingmemos(sizes)...)
 end
+# Allocate wide, direct-mapped caches only once the live semantic store has
+# grown. Tiny streams and the isolated scratch store keep small windows.
+const INITIAL_WINDOWS = (heads = 1 << 14, agrees = 1 << 16, insts = 1 << 16, inferagrees = 1 << 16)
 function ValueTables()
-    return ValueTables(DURABLE_SIZES)
+    return ValueTables(merge(DURABLE_SIZES, INITIAL_WINDOWS))
+end
+
+# These four windows contain optional exact-key hits. Discarding them leaves
+# every handle valid, including those in the interning and proof tables.
+function widenwindows(t::ValueTables)
+    fields = ntuple(Val(fieldcount(ValueTables))) do i
+        name = fieldname(ValueTables, i)
+        return haskey(INITIAL_WINDOWS, name) ? ScopeWindow(DURABLE_SIZES[name]) : getfield(t, i)
+    end
+    return ValueTables(fields...)
 end
 function scratchtables()
     return ValueTables(SCRATCH_SIZES)
@@ -317,6 +338,7 @@ function clearmemos!(t::ValueTables)
     return clear!(t.locals)
 end
 function clearscopes!(t::ValueTables)
+    clear!(t.heads)
     clear!(t.agrees)
     clear!(t.closures)
     clear!(t.alpha)
@@ -341,14 +363,15 @@ function recyclememos!(t::ValueTables)
     recycle!(t.projs)
     recycle!(t.verdicts)
     recycle!(t.failures)
-    recycle!(t.locals)
-    return recycle!(t.inferagrees)
+    return recycle!(t.locals)
 end
 function recyclescopes!(t::ValueTables)
+    clear!(t.heads)
     clear!(t.agrees)
     clear!(t.closures)
     clear!(t.alpha)
     clear!(t.trims)
+    clear!(t.inferagrees)
     clear!(t.envs)
     clear!(t.insts)
     return recycle!(t.spines)

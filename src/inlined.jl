@@ -4,28 +4,6 @@
 
 @cycleinline force(e::ExportEnv, v::Value)::Value = isdelayed(e, v) ? forcedelayed(e, v) : v
 
-# Reuse the last value if the current scope agrees on every slot the application
-# reads. Remember this scope so a repeated visit can skip the agreement check.
-function evalopen(e::ExportEnv, id::Int32, env::Env, sub::Int32)::Value
-    key = nodeword(id, sub)
-    h = scopehash(key)
-    last = memoget(table(e, Val(:agrees)), key, h)
-    if evalopenagrees(e, id, env, key, h, last)
-        return Value(last % UInt32)
-    end
-    if isempty(env)
-        reject("free de Bruijn index")
-    end
-    v = if alphaactive(e)
-        evalopenalpha(e, id, env, sub)
-    else
-        tick!(e)
-        evalspine(e, id, env, sub)
-    end
-    scopeput!(table(e, Val(:agrees)), key, h, UInt64(word(env)) << 32 | word(v))
-    return v
-end
-
 @inline function evalopenagrees(e::ExportEnv, id::Int32, env::Env, key::UInt64, h::UInt64, last::UInt64)::Bool
     if iszero(last)
         return false
@@ -51,7 +29,7 @@ end
     return alpharemember!(e, alphakey, slot, id, env, v)
 end
 # Whether two environments hold the same values in the slots named by `mask`.
-function agree(e::ExportEnv, a::Env, b::Env, mask::UInt64)::Bool
+@inline function agree(e::ExportEnv, a::Env, b::Env, mask::UInt64)::Bool
     envs = e.store.envs
     while (mask != 0 && a != b)
         if (isempty(a) || isempty(b))
@@ -179,8 +157,8 @@ end
 
 @cycleinline function instdependent(e::ExportEnv, p::Value, arg::Value)::Value
     key = nodeword(ordinal(p), ordinal(arg))
-    known, _ = pairlookup(e.tables.insts, key)
-    return iszero(known) ? newinst(e, p, arg, key) : Value(known)
+    known = memoget(e.tables.insts, key, scopehash(key))
+    return iszero(known % UInt32) ? newinst(e, p, arg, key) : Value(known)
 end
 # An untyped Pi caches its argument-independent result in the core column.
 # UNUSED distinguishes a dependent codomain from an unexamined one (NONE).

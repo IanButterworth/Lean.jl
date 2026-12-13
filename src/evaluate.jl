@@ -183,7 +183,7 @@ function ctorfield(e::ExportEnv, name::Int32, index::Int32, v::Value)::Value
     return i <= nargs(e, v) ? argument(e, v, i) : NONE
 end
 
-function pushenv(e::ExportEnv, env::Env, v::Value)::Env
+@inline function pushenv(e::ExportEnv, env::Env, v::Value)::Env
     key = nodeword(ordinal(v), ordinal(env))
     known, slot = pairlookup(e.tables.envs, key)
     if !(iszero(known))
@@ -191,7 +191,7 @@ function pushenv(e::ExportEnv, env::Env, v::Value)::Env
     end
     return newenv(e, env, v, key, slot)
 end
-@noinline function newenv(e::ExportEnv, env::Env, v::Value, key::UInt64, slot::Int)::Env
+@inline function newenv(e::ExportEnv, env::Env, v::Value, key::UInt64, slot::Int)::Env
     tail = isempty(env) ? EMPTY_ENV_REC : envrec(e, env)
     sizeopen = tail.sizeopen + Int32(1)
     if sizeopen >= 0 && isopen(e, v)
@@ -242,8 +242,12 @@ function trimmed(e::ExportEnv, env::Env, mask::UInt64)::Env
         reject("free de Bruijn index")
     end
     inner = trimmed(e, node.tail, mask >> 1)
-    r = (inner == node.tail && isodd(mask)) ? env : pushenv(e, inner, isodd(mask) ? node.head : UNUSED)
+    r = rebuildenv(e, env, node, inner, isodd(mask) ? node.head : UNUSED)
     return putenv!(e, Val(:trims), key, h, r)
+end
+# A previously trimmed slot may already hold UNUSED. Preserve the original link in either case.
+@inline function rebuildenv(e, env, node, tail, head)
+    return (tail == node.tail && head == node.head) ? env : pushenv(e, tail, head)
 end
 # The trimmed environment when the mask has a single remaining slot.
 function trimlast(e::ExportEnv, env::Env, node::EnvRec, mask::UInt64)::Env
@@ -256,14 +260,19 @@ end
 # Constant nodes are closed but may depend on the universe substitution.
 @inline function evalconsthead(e::ExportEnv, id::Int32, n::Node, sub::Int32)::Value
     s = leveldependent(n) ? sub : IDSUB
-    key = ClosedKey(id, s)
-    h = keyhash(key)
-    known = getvalue(e, Val(:evals), key, h)
-    if !(isnone(known))
-        return known
+    key = nodeword(id, s)
+    h = scopehash(key)
+    last = memoget(e.tables.heads, key, h)
+    if last != 0
+        return Value(last)
     end
+    return rememberhead!(e, n, s, key, h)
+end
+@noinline function rememberhead!(e, n, s, key, h)
     tick!(e)
-    return putvalue!(e, Val(:evals), key, h, mkconst(e, n.a, instantiate(e, n.b, s)))
+    v = mkconst(e, n.a, instantiate(e, n.b, s))
+    scopeput!(e.tables.heads, key, h, word(v))
+    return v
 end
 # The memo key of expression `id` in a scope, and its hash. A closed
 # expression ignores the environment; a level-independent one ignores the
@@ -279,7 +288,8 @@ function evalkey(n::Node, id::Int32, env::Env, sub::Int32)
 end
 @cycleinline function closure(e::ExportEnv, n::Node, env::Env, sub::Int32, pi::Bool)::Value
     dom = pi ? @evaluate(e, n.a, env, sub) : delayed(e, n.a, env, sub)
-    return mkbinder(e, pi, false, n.b, dom, env, sub)
+    parent = (pi && (@inbounds e.facts[n.b]).support <= 1) ? EMPTY : env
+    return mkbinder(e, pi, false, n.b, dom, parent, sub)
 end
 
 @cycleinline function evalnode(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32)::Value
@@ -302,34 +312,9 @@ end
     end
     return evalleaf(e, n, sub)
 end
-# `env` and `sub` are already normalized for this expression's support.
-@noinline function evalmiss(e::ExportEnv, id::Int32, env::Env, sub::Int32, key::Key, h::UInt64)::Value
-    n = @inbounds e.nodes[id]
-    if !(isclosed(n) || !isempty(env))
-        reject("free de Bruijn index")
-    end
-    if !isclosed(n) && (n.tag == Lam || n.tag == Pi)
-        if alphaactive(e)
-            return evalbinderalpha(e, id, n, env, sub, key, h)
-        end
-        return evalbindertrimmed(e, id, n, env, sub, key, h)
-    end
-    v = @evalnode(e, id, n, env, sub)
-    return putvalue!(e, Val(:evals), key, h, v)
-end
-
-@noinline function evalbinderalpha(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, key::Key, h::UInt64)::Value
-    known, alphakey, slot = alphalookup(e, id, env, sub, ALPHA_EVAL)
-    if !(isnone(known))
-        return known
-    end
-    v = evalbindertrimmed(e, id, n, env, sub, key, h)
-    return alpharemember!(e, alphakey, slot, id, env, v)
-end
-
-# Open binders are cached only in their canonical, trimmed scope. The raw
+# Open lambdas are cached only in their canonical, trimmed scope. The raw
 # lookup in `evaluate` still avoids trimming when that scope is already canonical.
-@noinline function evalbindertrimmed(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, key::Key, h::UInt64)::Value
+@cycleinline function evallambdatrimmed(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, key::Key, h::UInt64)
     inner = trim(e, env, id)
     if inner != env
         key = EnvKey(id, sub, inner)
@@ -340,7 +325,32 @@ end
         end
     end
     tick!(e)
-    return putvalue!(e, Val(:evals), key, h, @closure(e, n, inner, sub, n.tag == Pi))
+    return putvalue!(e, Val(:evals), key, h, @closure(e, n, inner, sub, false))
+end
+
+# `env` and `sub` are already normalized for this expression's support.
+@noinline function evalmiss(e::ExportEnv, id::Int32, env::Env, sub::Int32, key::Key, h::UInt64)::Value
+    n = @inbounds e.nodes[id]
+    if !(isclosed(n) || !isempty(env))
+        reject("free de Bruijn index")
+    end
+    if !isclosed(n) && n.tag == Lam
+        if alphaactive(e)
+            return evallambdaalpha(e, id, n, env, sub, key, h)
+        end
+        return @evallambdatrimmed(e, id, n, env, sub, key, h)
+    end
+    v = @evalnode(e, id, n, env, sub)
+    return putvalue!(e, Val(:evals), key, h, v)
+end
+
+@noinline function evallambdaalpha(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, key::Key, h::UInt64)::Value
+    known, alphakey, slot = alphalookup(e, id, env, sub, ALPHA_EVAL)
+    if !(isnone(known))
+        return known
+    end
+    v = evallambdatrimmed(e, id, n, env, sub, key, h)
+    return alpharemember!(e, alphakey, slot, id, env, v)
 end
 
 # Constants, sorts and literals; kept out of line with their allocations.
@@ -473,10 +483,11 @@ end
 @cycleinline function evalspinerun(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, base::Int, len)::Value
     k = len < SPINE_LIMIT ? Int(len) : longspinelength(e, n)
     reserve!(e, Val(:stack), k)
-    e.stack.top = base + k
-    for i in k:-1:1
+    i = e.stack.top = base + k
+    while i > base
         x = iszero(n.c) ? @evaluate(e, n.b, env, sub) : envget(e, env, n.c - Int32(1))
-        @inbounds e.stack.items[base + i] = x
+        @inbounds e.stack.items[i] = x
+        i -= 1
         id = n.a
         n = @inbounds e.nodes[id]
     end
@@ -489,7 +500,7 @@ end
     return result
 end
 # Evaluate the arguments outermost first, each into its source position.
-@noinline function evalspine(e::ExportEnv, id::Int32, env::Env, sub::Int32)::Value
+@cycleinline function evalspine(e::ExportEnv, id::Int32, env::Env, sub::Int32)::Value
     base = e.stack.top
     n = @inbounds e.nodes[id]
     len = shortspinelength(n)
@@ -500,6 +511,28 @@ end
         end
     end
     return @evalspinerun(e, id, n, env, sub, base, len)
+end
+
+# Reuse the last value if the current scope agrees on every slot the application
+# reads. Remember this scope so a repeated visit can skip the agreement check.
+function evalopen(e::ExportEnv, id::Int32, env::Env, sub::Int32)::Value
+    key = nodeword(id, sub)
+    h = scopehash(key)
+    last = memoget(table(e, Val(:agrees)), key, h)
+    if evalopenagrees(e, id, env, key, h, last)
+        return Value(last % UInt32)
+    end
+    if isempty(env)
+        reject("free de Bruijn index")
+    end
+    v = if alphaactive(e)
+        evalopenalpha(e, id, env, sub)
+    else
+        tick!(e)
+        @evalspine(e, id, env, sub)
+    end
+    scopeput!(table(e, Val(:agrees)), key, h, UInt64(word(env)) << 32 | word(v))
+    return v
 end
 
 @noinline function longspinelength(e::ExportEnv, n::Node)::Int
@@ -527,7 +560,7 @@ function forcedelayed(e::ExportEnv, v::Value)::Value
 end
 
 # Instantiate a closure with an argument.
-function enter(e::ExportEnv, b::Value, arg::Value)::Value
+@cycleinline function enter(e::ExportEnv, b::Value, arg::Value)::Value
     r = rec(e, b)
     n = @inbounds e.nodes[r.a]
     parent = Env(r.c)
@@ -541,24 +574,19 @@ instbound(e::ExportEnv, i::Int32, env::Env, arg::Value)::Value = iszero(i) ? arg
 @noinline function instfirst(e::ExportEnv, p::Value, arg::Value)::Value
     r = rec(e, p)
     if r.typed
-        return enter(e, p, arg)
+        return @enter(e, p, arg)
     end
     n = @inbounds e.nodes[r.a]
     if !readszero(n)
-        v = isclosed(n) ? @evaluate(e, r.a, EMPTY, r.d) : enter(e, p, UNUSED)
+        v = isclosed(n) ? @evaluate(e, r.a, EMPTY, r.d) : @enter(e, p, UNUSED)
         return setcore!(e, p, v)
     end
     setcore!(e, p, UNUSED)
     return @instdependent(e, p, arg)
 end
 @noinline function newinst(e::ExportEnv, p::Value, arg::Value, key::UInt64)::Value
-    v = enter(e, p, arg)
-    known, slot = pairlookup(e.tables.insts, key)
-    if iszero(known)
-        if pairinsert!(e.tables.insts, key, slot, word(v) % UInt32)
-            growtable!(e, Val(:insts))
-        end
-    end
+    v = @enter(e, p, arg)
+    scopeput!(e.tables.insts, key, scopehash(key), word(v))
     return v
 end
 
@@ -571,7 +599,7 @@ argsource(e::ExportEnv, pool::Bool)::Memory{Value} = pool ? e.store.args : e.sta
 argsource(e::ExportEnv, ::Nothing)::Memory{Value} = e.stack.items
 argat(e::ExportEnv, pool::Bool, j::Int)::Value = @inbounds argsource(e, pool)[j]
 
-function apply(e::ExportEnv, f::Value, pool::Bool, lo::Int, hi::Int)::Value
+@inline function apply(e::ExportEnv, f::Value, pool::Bool, lo::Int, hi::Int)::Value
     i = lo
     while i <= hi
         r = rec(e, f)
@@ -600,7 +628,7 @@ function applyvalues(e::ExportEnv, f::Value, xs)::Value
     truncate!(e.stack, base)
     return result
 end
-function apply(e::ExportEnv, f::Value, args::Union{Tuple, AbstractVector{Value}})
+@inline function apply(e::ExportEnv, f::Value, args::Union{Tuple, AbstractVector{Value}})
     return applyvalues(e, f, args)
 end
 function applyval(e::ExportEnv, f::Value, x::Value)
@@ -614,7 +642,7 @@ end
     return pushenv(e, env, readszero(n) ? argat(e, pool, i) : UNUSED)
 end
 # Bind nested lambdas at once and evaluate only the innermost body.
-@noinline function betarun(e::ExportEnv, f::Value, r::Rec, pool::Bool, i::Int, hi::Int)
+@inline function betarun(e::ExportEnv, f::Value, r::Rec, pool::Bool, i::Int, hi::Int)
     if r.typed
         return enter(e, f, argat(e, pool, i)), i + 1
     end
@@ -637,8 +665,12 @@ end
 
 # Hash consecutive 32-bit argument handles. The word and doubleword CRC
 # operations compose identically, including when a prefix ends on an odd slot.
-@static if Sys.ARCH === :aarch64
+@static if Sys.ARCH === :x86_64
+    crcarg(h::UInt32, x::UInt32)::UInt32 = ccall("llvm.x86.sse42.crc32.32.32", llvmcall, UInt32, (UInt32, UInt32), h, x)
+elseif Sys.ARCH === :aarch64
     crcarg(h::UInt32, x::UInt32)::UInt32 = ccall("llvm.aarch64.crc32cw", llvmcall, UInt32, (UInt32, UInt32), h, x)
+end
+@static if Sys.ARCH in (:aarch64, :x86_64)
     @inline function spinehash(h::UInt32, src::Memory{Value}, i::Int, hi::Int)::UInt32
         while i < hi
             pair = word(@inbounds src[i]) | (word(@inbounds src[i + 1]) << 32)
@@ -792,7 +824,7 @@ function storespineargs!(e::ExportEnv, r::Union{Nothing, Rec}, k::Int, pool, i::
     return base, n, open
 end
 
-@noinline function newspine!(
+@inline function newspine!(
         e::ExportEnv,
         slot::Int,
         h::UInt32,

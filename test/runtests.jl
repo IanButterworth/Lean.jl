@@ -730,8 +730,8 @@ end
 
 @testset "natural-number arithmetic" begin
     @test verdict(exporttext(Export(NATLINES))) == 0
-    @test verdict(exporttext(Export(FAKEADD))) == 0
-    @test verdict(exporttext(Export(FAKEBLE))) == 0
+    @test verdict(exporttext(Export(FAKEADD))) == 1
+    @test verdict(exporttext(Export(FAKEBLE))) == 1
     eq(a, b; kw...) = equal(NATLINES, a, b; kw...)
     @test eq(natlit(5), plus(natlit(2), natlit(3))) == 0
     @test eq(natlit(6), plus(natlit(2), natlit(3))) == 1
@@ -790,21 +790,25 @@ end
 end
 
 @testset "primitive arithmetic needs the checked definition" begin
-    # Exported definitions of Nat.add and Nat.ble that do not satisfy the
-    # defining equations compute as written, not as the primitive operations.
-    @test equal(FAKEADD, natlit(1), plus(natlit(1), natlit(2))) == 0
-    @test equal(FAKEADD, natlit(3), plus(natlit(1), natlit(2))) == 1
-    @test equal(FAKEADD, symbol(:x), plus(symbol(:x), symbol(:y))) == 0
-    @test equal(FAKEADD, natlit(0), plus(natlit(0), natlit(5))) == 0
-    @test equal(FAKEADD, natlit(5), plus(natlit(0), natlit(5))) == 1
-    @test equal(FAKEBLE, boolean(true), leq(natlit(5), natlit(3)); domain = :bool) == 0
-    @test equal(FAKEBLE, boolean(false), leq(natlit(5), natlit(3)); domain = :bool) == 1
-    @test equal(FAKEBLE, boolean(true), leq(symbol(:x), symbol(:y)); domain = :bool) == 0
+    # Reserved names must satisfy the equations. Under ordinary names the
+    # same functions still compute by unfolding, including on open inputs.
+    function ordinary(lines, a, b; domain = :nat)
+        text = exporttext(conversion(lines, domain, a, b))
+        return verdict(replace(text, "\"add\"" => "\"first\"", "\"ble\"" => "\"alwaysTrue\""))
+    end
+    @test ordinary(FAKEADD, natlit(1), plus(natlit(1), natlit(2))) == 0
+    @test ordinary(FAKEADD, natlit(3), plus(natlit(1), natlit(2))) == 1
+    @test ordinary(FAKEADD, symbol(:x), plus(symbol(:x), symbol(:y))) == 0
+    @test ordinary(FAKEADD, natlit(0), plus(natlit(0), natlit(5))) == 0
+    @test ordinary(FAKEADD, natlit(5), plus(natlit(0), natlit(5))) == 1
+    @test ordinary(FAKEBLE, boolean(true), leq(natlit(5), natlit(3)); domain = :bool) == 0
+    @test ordinary(FAKEBLE, boolean(false), leq(natlit(5), natlit(3)); domain = :bool) == 1
+    @test ordinary(FAKEBLE, boolean(true), leq(symbol(:x), symbol(:y)); domain = :bool) == 0
     @test equal(NATLINES, boolean(false), leq(natlit(5), natlit(3)); domain = :bool) == 0
     # Deep chains through the same definitions.
     chain(n) = (x, i) -> foldl((acc, _) -> eapp!(x, econst!(x, i.add), acc, enat!(x, 1)), 1:n; init = enat!(x, 1))
-    @test equal(FAKEADD, natlit(1), chain(300)) == 0
-    @test equal(FAKEADD, natlit(301), chain(300)) == 1
+    @test ordinary(FAKEADD, natlit(1), chain(300)) == 0
+    @test ordinary(FAKEADD, natlit(301), chain(300)) == 1
 end
 
 # Lambdas over `n` natural numbers returning the one bound at index `k`,
@@ -1238,6 +1242,155 @@ function addnode!(e, tag, a, b = 0)
     K.addnode!(e, length(e.nodes), K.Node(tag, a, b))
     return Int32(length(e.nodes))
 end
+include("nat_recursion.jl")
+@testset "Pi parameters of nested containers" begin
+    e = skipenv()
+    nat = addnode!(e, K.ConstTerm, 7, 1)
+    tree = addnode!(e, K.ConstTerm, 8, 1)
+    family = K.evaluate(e, tree, K.EMPTY, K.IDSUB)
+    families, ids = [family], Int32[8]
+    accepts(v) = K.containerparameter(e, v, K.Value[], families, ids)
+    function arrow(dom, body, env = K.EMPTY)
+        return K.evaluate(e, addnode!(e, K.Pi, dom, body), env, K.IDSUB)
+    end
+    @test accepts(arrow(nat, tree))
+    @test !accepts(arrow(tree, nat))
+    type = addnode!(e, K.SortTerm, K.universe!(e.universes, K.LSucc, K.ZERO))
+    @test accepts(arrow(type, addnode!(e, K.Bound, 0)))
+    localtype = K.mkvar(e, 0, K.evaluate(e, type, K.EMPTY, K.IDSUB))
+    captured = arrow(nat, addnode!(e, K.Bound, 1), K.pushenv(e, K.EMPTY, localtype))
+    @test !accepts(captured)
+    @test K.containerparameter(e, captured, [localtype], families, ids)
+end
+@testset "growing the scope windows preserves the store" begin
+    e = skipenv()
+    old = e.tables
+    id = addnode!(e, K.ConstTerm, 7, 1)
+    head() = K.evalconsthead(e, id, e.nodes[id], K.IDSUB)
+    before = head()
+    e.tables = K.widenwindows(old)
+    @test length(e.tables.agrees.entries) > length(old.agrees.entries)
+    @test e.tables.consts === old.consts
+    @test e.tables.checked === old.checked
+    @test e.tables.spines === old.spines
+    @test e.tables.insts.entries !== old.insts.entries
+    @test head() == before
+    @test K.constname(e, before) == 7
+    K.resetvalues!(e)
+    K.mksort(e, K.ZERO)
+    @test head() != before
+end
+@testset "first and repeated instantiations of a dependent Pi" begin
+    e = skipenv()
+    prop = addnode!(e, K.SortTerm, K.ZERO)
+    type = addnode!(e, K.SortTerm, K.universe!(e.universes, K.LSucc, K.ZERO))
+    x = addnode!(e, K.Bound, 0)
+    arrow = addnode!(e, K.Pi, x, addnode!(e, K.Bound, 1))
+    ft = addnode!(e, K.Pi, type, arrow)
+    pi = K.evaluate(e, ft, K.EMPTY, K.IDSUB)
+    p = K.evaluate(e, prop, K.EMPTY, K.IDSUB)
+    var = K.mkvar(e, 0, p)
+    env = K.pushenv(e, K.EMPTY, var)
+    K.pushstack!(e, Val(:exprstack), x)
+    K.pushstack!(e, Val(:exprstack), prop)
+    run() = K.consumeargs(e, pi, 2, 0, env, K.IDSUB, true)
+    @test run() == p
+    @test !K.coldpi(e, pi, p)
+    @test run() == p
+    @test K.ispi(e, K.instpi(e, pi, p))
+    @test run() == p
+    # A successful first application must never suppress a later domain check.
+    bad = K.pushenv(e, K.EMPTY, K.mkvar(e, 1, K.mksort(e, e.nodes[type].a)))
+    @test_throws K.Verdict K.consumeargs(e, pi, 2, 0, bad, K.IDSUB, true)
+end
+
+@testset "shared partial applications keep the suffix in source order" begin
+    e = K.ExportEnv()
+    head = addnode!(e, K.Bound, 0)
+    x = addnode!(e, K.Bound, 1)
+    prefix = addnode!(e, K.App, addnode!(e, K.App, head, x), head)
+    a = addnode!(e, K.App, prefix, x)
+    @test e.nodes[prefix].uses == 1
+    b = addnode!(e, K.App, prefix, head)
+    root = addnode!(e, K.App, a, head)
+    @test e.nodes[prefix].uses == 2
+    @test first(K.collectargs!(e, root)) == prefix
+    @test e.exprstack[1] == head
+    @test e.exprstack[2] == x
+    @test length(e.exprstack) == 2
+    @test first(K.collectargs!(e, b)) == prefix
+    @test e.exprstack[3] == head
+    @test sizeof(K.Node) == 16
+end
+
+@testset "a cached prefix never discharges the remaining argument" begin
+    e = K.ExportEnv()
+    e.fuel = 100_000
+    prop = addnode!(e, K.SortTerm, K.ZERO)
+    arrow = prop
+    for _ in 1:3
+        arrow = addnode!(e, K.Pi, prop, arrow)
+    end
+    sort = K.mksort(e, K.ZERO)
+    f = K.mkvar(e, 0, K.evaluate(e, arrow, K.EMPTY, K.IDSUB))
+    x = K.mkvar(e, 1, sort)
+    env = K.pushenv(e, K.pushenv(e, K.EMPTY, x), f)
+    fn, arg = addnode!(e, K.Bound, 0), addnode!(e, K.Bound, 1)
+    prefix = addnode!(e, K.App, addnode!(e, K.App, fn, arg), arg)
+    good = addnode!(e, K.App, prefix, arg)
+    bad = addnode!(e, K.App, prefix, fn)
+    @test K.infer(e, good, env, K.IDSUB, true) == sort
+    @test K.infer(e, bad, env, K.IDSUB, false) == sort
+    @test_throws K.Verdict K.infer(e, bad, env, K.IDSUB, true)
+end
+
+@testset "collisions evict only the matching cache slot" begin
+    e = K.ExportEnv()
+    for table in (e.tables.heads, e.tables.insts, e.tables.inferagrees)
+        first, second = UInt64(1), UInt64(2)
+        h = K.scopehash(first)
+        K.scopeput!(table, first, h, UInt64(17))
+        K.scopeput!(table, second, h, UInt64(19))
+        @test K.memoget(table, first, h) == 0
+        @test K.memoget(table, second, h) == 19
+        K.clear!(table)
+        @test K.memoget(table, second, h) == 0
+    end
+end
+
+@testset "head memo belongs to exactly one store generation" begin
+    e = K.ExportEnv()
+    id = addnode!(e, K.ConstTerm, 7, 1)
+    head(env) = K.evalconsthead(env, id, env.nodes[id], K.IDSUB)
+    e.fuel = 100
+    original = head(e)
+    @test K.constname(e, original) == 7
+    @test head(e) == original
+    K.withscratch(e) do scratch
+        K.mksort(scratch, K.ZERO)
+        @test head(scratch) != original
+        @test K.constname(scratch, head(scratch)) == 7
+    end
+    @test head(e) == original
+    K.resetvalues!(e)
+    K.mksort(e, K.ZERO)
+    @test head(e) != original
+    @test K.constname(e, head(e)) == 7
+end
+
+@testset "incremental spine hashes respect prefix boundaries" begin
+    args = Memory{K.Value}(undef, 33)
+    for i in eachindex(args)
+        args[i] = K.Value(i * 8191)
+    end
+    seed = K.spineseed(K.Value(23))
+    whole = K.spinehash(seed, args, 1, length(args))
+    for i in 0:length(args)
+        prefix = K.spinehash(seed, args, 1, i)
+        @test K.spinehash(prefix, args, i + 1, length(args)) == whole
+    end
+end
+
 function applyall(e, head, args...)
     for arg in args
         head = K.applyval(e, head, arg)

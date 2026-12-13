@@ -8,7 +8,7 @@ const DECLARATION_FUEL = 400_000_000
 const ALPHA_ADAPTIVE_STEPS = 2_000_000
 const ALPHA_PROBE_FUEL = ALPHA_ADAPTIVE_STEPS - 100_000
 # Cached semantic objects retained before the caches are emptied.
-const VALUE_RETENTION = 16_000_000
+const VALUE_RETENTION = 80_000_000
 
 # Intern a list of parameters, copying it when it is new.
 function enterparams!(e::ExportEnv, params::Vector{Int32})
@@ -22,7 +22,6 @@ function retained(e::ExportEnv)::Int
     return t.spines.count +
         length(t.evals) +
         length(t.envs) +
-        length(t.insts) +
         length(t.checked) +
         length(t.inferred) +
         length(t.verdicts)
@@ -34,8 +33,11 @@ function resetvalues!(e::ExportEnv)
     return nothing
 end
 function startdeclaration!(e::ExportEnv)
-    if retained(e) > VALUE_RETENTION
+    count = retained(e)
+    if count > VALUE_RETENTION
         resetvalues!(e)
+    elseif count > 4 * INITIAL_WINDOWS.agrees && length(e.tables.agrees.entries) == INITIAL_WINDOWS.agrees
+        e.tables = widenwindows(e.tables)
     end
     e.fuel = ALPHA_ADAPTIVE_STEPS
     e.alpha = false

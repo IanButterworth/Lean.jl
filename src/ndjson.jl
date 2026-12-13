@@ -51,11 +51,21 @@ function underbinder(body::ExprFacts)
     return (body.mask >> 1) | (UInt64(body.support > 64) << 63)
 end
 
+# Count applications of a prefix, saturating at two. Only shared prefixes merit a separate judgment.
+@inline function recordprefix!(e, f, n)
+    if n.tag == App && n.uses < 2
+        @inbounds e.nodes[f] = Node(App, n.flags, n.uses + UInt16(1), n.a, n.b, n.c)
+    end
+    return nothing
+end
+
 function applicationnode(e::ExportEnv, fn, arg)
     operand = @inbounds e.nodes[arg]
     # Bound operands carry a one-based index directly into the context.
     bound = operand.tag == Bound ? operand.a + Int32(1) : Int32(0)
-    prefix = shortspinelength(@inbounds e.nodes[fn])
+    f = @inbounds e.nodes[fn]
+    recordprefix!(e, fn, f)
+    prefix = shortspinelength(f)
     length = min(prefix + 0x01, SPINE_LIMIT)
     return Node(App, length << 3, fn, arg, bound)
 end
