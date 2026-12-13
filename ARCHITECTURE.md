@@ -74,7 +74,7 @@ The export is input to a checker, not proof of its own validity: parsing, declar
 
 ## 8. Development & Testing Environment
 
-Julia 1.12.6 or later is required. See the [quick start](README.md#quick-start) for entering `nix develop`, generating an export, and running the checker. Focused tests and fixtures are in [test/](test/); run package tests with `julia --project=. -e 'using Pkg; Pkg.test()'`. CI also runs `julia --startup-file=no --project=. test/runtests.jl` on the minimum Julia version. The separate [tools project](tools/Project.toml) provides formatting and JETLS; CI runs `julia --startup-file=no --project=tools tools/format.jl --check` after instantiation. See [AGENTS.md](AGENTS.md) for style and diagnostic policies.
+Julia 1.12.6 or later is required. See the [quick start](README.md#quick-start) for entering `nix develop`, generating an export, and running the checker. Focused tests and fixtures are in [test/](test/); run package tests with `julia --project=. -e 'using Pkg; Pkg.test()'`. CI also runs `julia --startup-file=no --project=. test/runtests.jl` on the minimum Julia version. The separate [tools project](tools/Project.toml) provides Runic and JETLS. Run `julia --startup-file=no --project=tools tools/format.jl` to format Julia files in place and check the style rules. CI runs `julia --startup-file=no --project=tools tools/format.jl --check` after instantiation. See [AGENTS.md](AGENTS.md) for style and diagnostic policies.
 
 ## 9. Future Considerations / Roadmap
 
