@@ -312,9 +312,9 @@ end
     end
     return evalleaf(e, n, sub)
 end
-# Open binders are cached only in their canonical, trimmed scope. The raw
+# Open lambdas are cached only in their canonical, trimmed scope. The raw
 # lookup in `evaluate` still avoids trimming when that scope is already canonical.
-@cycleinline function evalbindertrimmed(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, key::Key, h::UInt64)
+@cycleinline function evallambdatrimmed(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, key::Key, h::UInt64)
     inner = trim(e, env, id)
     if inner != env
         key = EnvKey(id, sub, inner)
@@ -325,7 +325,7 @@ end
         end
     end
     tick!(e)
-    return putvalue!(e, Val(:evals), key, h, @closure(e, n, inner, sub, n.tag == Pi))
+    return putvalue!(e, Val(:evals), key, h, @closure(e, n, inner, sub, false))
 end
 
 # `env` and `sub` are already normalized for this expression's support.
@@ -336,20 +336,20 @@ end
     end
     if !isclosed(n) && n.tag == Lam
         if alphaactive(e)
-            return evalbinderalpha(e, id, n, env, sub, key, h)
+            return evallambdaalpha(e, id, n, env, sub, key, h)
         end
-        return @evalbindertrimmed(e, id, n, env, sub, key, h)
+        return @evallambdatrimmed(e, id, n, env, sub, key, h)
     end
     v = @evalnode(e, id, n, env, sub)
     return putvalue!(e, Val(:evals), key, h, v)
 end
 
-@noinline function evalbinderalpha(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, key::Key, h::UInt64)::Value
+@noinline function evallambdaalpha(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, key::Key, h::UInt64)::Value
     known, alphakey, slot = alphalookup(e, id, env, sub, ALPHA_EVAL)
     if !(isnone(known))
         return known
     end
-    v = evalbindertrimmed(e, id, n, env, sub, key, h)
+    v = evallambdatrimmed(e, id, n, env, sub, key, h)
     return alpharemember!(e, alphakey, slot, id, env, v)
 end
 

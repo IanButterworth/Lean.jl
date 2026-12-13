@@ -33,8 +33,11 @@ function resetvalues!(e::ExportEnv)
     return nothing
 end
 function startdeclaration!(e::ExportEnv)
-    if retained(e) > VALUE_RETENTION
+    count = retained(e)
+    if count > VALUE_RETENTION
         resetvalues!(e)
+    elseif count > 4 * INITIAL_WINDOWS.agrees && length(e.tables.agrees.entries) == INITIAL_WINDOWS.agrees
+        e.tables = widenwindows(e.tables)
     end
     e.fuel = ALPHA_ADAPTIVE_STEPS
     e.alpha = false

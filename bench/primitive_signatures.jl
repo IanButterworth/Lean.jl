@@ -1,4 +1,4 @@
-# Regenerate src/primitive_signatures.toml from exports of the arithmetic operations and
+# Regenerate src/primitive_signatures.toml from exports of the Int operations and
 # `ite` for every supported Lean release (see README). Write to a temporary file first.
 using Lean: Lean
 using TOML: TOML

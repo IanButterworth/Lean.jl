@@ -80,25 +80,75 @@ function checkedtype(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32)::Va
     key, h = evalkey(n, id, env, infersub(e, n, IDSUB, true))
     return getvalue(e, Val(:checked), key, h)
 end
-@cycleinline function inferarg(e::ExportEnv, t::Value, arg::Int32, env::Env, sub::Int32, check::Bool)::Value
-    fields = rec(e, t)
-    p = (fields.kind == KBINDER && fields.pi) ? t : reducetopi(e, t)
-    fields = p == t ? fields : rec(e, p)
-    if check
-        n = @inbounds e.nodes[arg]
-        if n.tag == Bound
-            v = envget(e, env, n.a)
-            if !(@defeq(e, boundtype(e, v), Value(fields.b)))
-                mismatch(arg)
-            end
-            return @instpi(e, p, readszero(@inbounds e.nodes[fields.a]) ? v : UNUSED)
+# Record one observation without allocating a Pi. A second use of the same
+# binder and argument requests a real cached instantiation. The observation
+# has no value handle in its low word, so every other lookup treats it as a miss.
+@inline function coldpi(e::ExportEnv, p::Value, x::Value)
+    key = nodeword(ordinal(p), ordinal(x))
+    h = scopehash(key)
+    if !iszero(memoget(e.tables.insts, key, h))
+        return false
+    end
+    scopeput!(e.tables.insts, key, h, UInt64(1) << 32)
+    return true
+end
+@inline function fusible(e, p, x, r, body)
+    return body.tag == Pi && !r.typed && e.probefuel < 0 && !e.alpha &&
+        readszero(body) && coldpi(e, p, x)
+end
+@cycleinline function spinearg(e, arg, env, sub, check, dom, body)
+    n = @inbounds e.nodes[arg]
+    if n.tag == Bound
+        v = envget(e, env, n.a)
+        if check && !(@defeq(e, boundtype(e, v), dom))
+            mismatch(arg)
         end
-        checkargtype(e, n, arg, env, sub, Value(fields.b))
+        return readszero(body) ? v : UNUSED
     end
-    if !(readszero(@inbounds e.nodes[fields.a]))
-        return @instpi(e, p, UNUSED)
+    if check
+        checkargtype(e, n, arg, env, sub, dom)
     end
-    @instpi(e, p, @evaluate(e, arg, env, sub))
+    return readszero(body) ? @evaluate(e, arg, env, sub, n) : UNUSED
+end
+@inline function finishpi(e, id, capture, sub, x, n)
+    if n.tag == Bound
+        return instbound(e, n.a, capture, x)
+    end
+    parent = isclosed(n) ? EMPTY : pushenv(e, capture, x)
+    return @evaluate(e, id, parent, sub, n)
+end
+# Check every domain under the accumulated substitution, without allocating
+# the intervening Pi closures. The caller's argument scope is kept separate.
+function followpis(e, r, n, x, i, base, env, sub, check)
+    capture = Env(r.c)
+    while true
+        tick!(e)
+        capture = isclosed(n) ? EMPTY : pushenv(e, capture, x)
+        dom = @evaluate(e, n.a, capture, r.d)
+        body = @inbounds e.nodes[n.b]
+        x = @spinearg(e, e.exprstack[i], env, sub, check, dom, body)
+        i -= 1
+        if i == base || body.tag != Pi
+            return finishpi(e, n.b, capture, r.d, x, body), i
+        end
+        n = body
+    end
+    return
+end
+@cycleinline function consumeargs(e, t, i, base, env, sub, check)
+    while i > base
+        p = @topi(e, t)
+        r = rec(e, p)
+        body = @inbounds e.nodes[r.a]
+        x = @spinearg(e, e.exprstack[i], env, sub, check, Value(r.b), body)
+        i -= 1
+        if i > base && fusible(e, p, x, r, body)
+            t, i = followpis(e, r, body, x, i, base, env, sub, check)
+        else
+            t = @instpi(e, p, x)
+        end
+    end
+    return t
 end
 # Stop at a shared partial application and reuse its checked type. Saturated
 # lengths stay iterative, so the additional recursion is bounded per spine.
@@ -123,9 +173,7 @@ function inferspine(e::ExportEnv, id::Int32, env::Env, sub::Int32, check::Bool):
     else
         t = @infer(e, id, env, sub, check)
     end
-    for i in last:-1:(base + 1)
-        t = @inferarg(e, t, e.exprstack[i], env, sub, check)
-    end
+    t = @consumeargs(e, t, last, base, env, sub, check)
     truncate!(e.exprstack, base)
     return t
 end

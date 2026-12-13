@@ -11,27 +11,27 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [base80, inline80, wide80, inline92]
+        runner: [1, 2]
     steps:
       - uses: actions/checkout@v4
-      - name: Configure the experiment
+      - name: Check whether this VM exposes a hardware instruction counter
+        id: probe
+        shell: bash
         run: |
-          case ${{ matrix.variant }} in
-            base80) ;;
-            *) git apply bench/inline.patch ;;
-          esac
-          case ${{ matrix.variant }} in
-            inline92) sed -i 's/VALUE_RETENTION = 80_000_000/VALUE_RETENTION = 92_000_000/' src/declarations.jl ;;
-            wide80) sed -i 's/ = 1 << 22,/ = 1 << 23,/g' src/environment.jl ;;
-          esac
+          lscpu
+          sudo perf stat -e instructions:u -- true || true
+          if sudo perf stat --no-big-num -x , -e instructions:u -- true 2>&1 | grep -Eq '^[0-9]+,'; then
+            echo 'available=true' >> "$GITHUB_OUTPUT"
+          fi
       - name: Restore the pinned export
+        if: steps.probe.outputs.available == 'true'
         id: export
         uses: actions/cache/restore@v4
         with:
           path: Mathlib.ndjson
           key: mathlib-f749dfd084fc0727d107c7aaded7d492cebfc0b517cfaa7337d8a7578a6c0dec
       - name: Build the Arena input
-        if: steps.export.outputs.cache-hit != 'true'
+        if: steps.probe.outputs.available == 'true' && steps.export.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -45,34 +45,38 @@ jobs:
           df -h .
           lake env leanexport Mathlib > "$GITHUB_WORKSPACE/Mathlib.ndjson"
       - name: Verify SHA-256
+        if: steps.probe.outputs.available == 'true'
         run: echo 'f749dfd084fc0727d107c7aaded7d492cebfc0b517cfaa7337d8a7578a6c0dec  Mathlib.ndjson' | sha256sum -c -
       - uses: julia-actions/setup-julia@v2
+        if: steps.probe.outputs.available == 'true'
         with:
           version: '1.14.0-beta2'
-      - name: Precompile with the same instruction set on both runners
-        run: |
-          lscpu
-          ls /sys/bus/event_source/devices
-          sudo perf stat -e instructions:u -- true || true
-          export JULIA_CPU_TARGET=haswell
-          echo "JULIA_CPU_TARGET=$JULIA_CPU_TARGET" >> "$GITHUB_ENV"
-          julia -Chaswell -O3 --min-optlevel=3 --inline=yes --startup-file=no --threads=1 --project=. -e 'using Lean'
-      - name: Measure translated instruction counts without relying on PMU access
+      - name: Measure both Lean.jl revisions and single-threaded nano-lean
+        if: steps.probe.outputs.available == 'true'
         shell: bash
         run: |
           set -euo pipefail
-          D="$RUNNER_TEMP/dr"
-          mkdir -p "$D"
-          curl -fLsS --retry 3 https://github.com/DynamoRIO/dynamorio/releases/download/release_11.3.0-1/DynamoRIO-Linux-11.3.0.tar.gz |
-            tar xz -C "$D" --strip-components=1
-          export LD_LIBRARY_PATH="$D/ext/lib64/release:$D/lib64/release"
-          gcc -shared -fPIC -O2 -DX86_64 -DLINUX -I"$D/include" -I"$D/ext/include" -L"$D/lib64/release" \
-            -L"$D/ext/lib64/release" -Wl,-rpath,"$D/ext/lib64/release" -o "$D/count.so" bench/count.c \
-            -ldrx -ldrreg -ldrmgr -ldynamorio
+          test "$(git rev-parse HEAD:src)" = fa78219aa8ab5618713e0f165050d06c8d0860cf
           cpu=$(awk '/Cpus_allowed_list/ {print $2}' /proc/self/status | cut -d, -f1 | cut -d- -f1)
-          /usr/bin/time -v -o usage.log taskset -c "$cpu" "$D/bin64/drrun" -root "$D" -c "$D/count.so" -- "$(command -v julia)" \
-            -Chaswell --compiled-modules=strict -O3 --min-optlevel=3 --inline=yes --startup-file=no --threads=1 --project=. bin/check.jl Mathlib.ndjson \
-            2>blocks.log || { head -50 blocks.log; exit 1; }
-          cat usage.log
-          grep ^Total blocks.log
-          python3 bench/blocks.py blocks.log
+          echo "CPU $cpu"
+          # Only perf needs privileges. Drop to the runner before exec, identically for all runs.
+          measure() {
+            /usr/bin/time -v sudo taskset -c "$cpu" perf stat --no-big-num -x , -e instructions:u -- \
+              /usr/bin/setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --reset-env -- "$@"
+          }
+          measure /usr/bin/true
+          git fetch --depth=1 origin 37ab6ea9e3d2b018684968a067788c63c48070c5
+          git worktree add --detach "$RUNNER_TEMP/original" FETCH_HEAD
+          for path in "$GITHUB_WORKSPACE" "$RUNNER_TEMP/original"; do
+            echo "Checking $path"
+            opts=(-O3 --min-optlevel=3 --inline=yes --startup-file=no --threads=1 --project="$path")
+            julia "${opts[@]}" -e 'using Lean'
+            measure "$(command -v julia)" "${opts[@]}" "$path/bin/check.jl" "$GITHUB_WORKSPACE/Mathlib.ndjson"
+          done
+          git clone --depth 1 --branch v0.4.7 https://github.com/sdiehl/nano-lean.git "$RUNNER_TEMP/nano"
+          cd "$RUNNER_TEMP/nano"
+          test "$(git rev-parse HEAD)" = e2ebd9740da8b5e83b4acae5ab4323d4652c1087
+          rustup component add llvm-tools-preview
+          scripts/pgo.sh
+          echo "Checking with nano-lean"
+          measure "$PWD/target/release/nl-fast" "$GITHUB_WORKSPACE/Mathlib.ndjson" -j 1 --no-cache

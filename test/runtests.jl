@@ -1243,6 +1243,47 @@ function addnode!(e, tag, a, b = 0)
     return Int32(length(e.nodes))
 end
 include("nat_recursion.jl")
+@testset "growing the scope windows preserves the store" begin
+    e = skipenv()
+    old = e.tables
+    id = addnode!(e, K.ConstTerm, 7, 1)
+    head() = K.evalconsthead(e, id, e.nodes[id], K.IDSUB)
+    before = head()
+    e.tables = K.widenwindows(old)
+    @test length(e.tables.agrees.entries) > length(old.agrees.entries)
+    @test e.tables.consts === old.consts
+    @test e.tables.checked === old.checked
+    @test e.tables.spines === old.spines
+    @test e.tables.insts.entries !== old.insts.entries
+    @test head() == before
+    @test K.constname(e, before) == 7
+    K.resetvalues!(e)
+    K.mksort(e, K.ZERO)
+    @test head() != before
+end
+@testset "first and repeated instantiations of a dependent Pi" begin
+    e = skipenv()
+    prop = addnode!(e, K.SortTerm, K.ZERO)
+    type = addnode!(e, K.SortTerm, K.universe!(e.universes, K.LSucc, K.ZERO))
+    x = addnode!(e, K.Bound, 0)
+    arrow = addnode!(e, K.Pi, x, addnode!(e, K.Bound, 1))
+    ft = addnode!(e, K.Pi, type, arrow)
+    pi = K.evaluate(e, ft, K.EMPTY, K.IDSUB)
+    p = K.evaluate(e, prop, K.EMPTY, K.IDSUB)
+    var = K.mkvar(e, 0, p)
+    env = K.pushenv(e, K.EMPTY, var)
+    K.pushstack!(e, Val(:exprstack), x)
+    K.pushstack!(e, Val(:exprstack), prop)
+    run() = K.consumeargs(e, pi, 2, 0, env, K.IDSUB, true)
+    @test run() == p
+    @test !K.coldpi(e, pi, p)
+    @test run() == p
+    @test K.ispi(e, K.instpi(e, pi, p))
+    @test run() == p
+    # A successful first application must never suppress a later domain check.
+    bad = K.pushenv(e, K.EMPTY, K.mkvar(e, 1, K.mksort(e, e.nodes[type].a)))
+    @test_throws K.Verdict K.consumeargs(e, pi, 2, 0, bad, K.IDSUB, true)
+end
 
 @testset "shared partial applications keep the suffix in source order" begin
     e = K.ExportEnv()

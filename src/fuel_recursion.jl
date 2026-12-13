@@ -69,7 +69,9 @@ function auditcase(t, v, depth)
     m = inspectmajor(t, argument(e, v, major), depth)
     ctor, _, params, fields = checkctor(e, m)
     rule = get(r.rules, ctor, nothing)
-    requireform((!isnothing(rule) && rule.ctorparams == params && rule.nfields == fields))
+    if isnothing(rule) || rule.ctorparams != params || rule.nfields != fields
+        throw(UnsupportedRecursion())
+    end
     rhs = rulevalue(e, h, ctor, rule)
     requireform(!isnone(rhs))
     return applyrule(e, rhs, v, prefix, major, m, rule.nfields)
