@@ -3,10 +3,7 @@
 using Lean: Lean
 using TOML: TOML
 const K = Lean
-const NAT_OPS = ("div", "mod", "gcd", "land", "lor", "xor", "shiftLeft", "shiftRight")
-const INT_OPS = ("add", "sub", "mul", "neg")
-const OPS =
-    Set(K.NamePart[type, op] for (type, operations) in (("Nat", NAT_OPS), ("Int", INT_OPS)) for op in operations)
+const OPS = Set(K.NamePart["Int", op] for op in ("add", "sub", "mul", "neg"))
 push!(OPS, K.NamePart["ite"])
 
 # Record the group path of each declaration and the digest of each primitive operation.
@@ -19,13 +16,13 @@ function fingerprintgroup!(groups, operations, e, kind, data)
         e.fingerprints[id] = h
     end
     push!(groups, collect(path))
-    if path in OPS && h ∉ get!(Vector{String}, operations, path)
+    return if path in OPS && h ∉ get!(Vector{String}, operations, path)
         push!(operations[path], h)
     end
 end
 
 function fingerprintexport!(groups, operations, path)
-    open(path) do io
+    return open(path) do io
         return K.readexport((e, kind, data) -> fingerprintgroup!(groups, operations, e, kind, data), io)
     end
 end
@@ -41,7 +38,7 @@ function signaturetable(paths)
     end
     rows = [
         Dict("name" => collect(op), "digest" => digest) for
-        op in sort!(collect(keys(operations)); by = K.fingerprintkey) for digest in operations[op]
+            op in sort!(collect(keys(operations)); by = K.fingerprintkey) for digest in operations[op]
     ]
     return Dict("groups" => sort!(collect(groups); by = K.fingerprintkey), "operations" => rows)
 end

@@ -285,8 +285,6 @@ function enableprimitive!(e::ExportEnv, id)
         if e.alpha
             e.itehead = e.ite[1]
         end
-    else
-        e.native[id] = Symbol(label)
     end
 end
 
