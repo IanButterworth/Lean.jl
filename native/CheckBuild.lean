@@ -61,9 +61,6 @@ def checkOptions (m : Module) (defer : Bool) : Array Lean.LeanOption := Id.run d
   unless explicit.any opts.contains || (m.leanArgs ++ m.weakLeanArgs).any
       (fun a => a.contains "warningAsError" || a.contains "linter.all=") do
     args := args.push ⟨`linter.all, .ofBool false⟩
-  unless opts.contains `Elab.async || opts.contains `weak.Elab.async ||
-      (m.leanArgs ++ m.weakLeanArgs).any (·.contains "Elab.async=") do
-    args := args.push ⟨`Elab.async, .ofBool false⟩
   if defer then args := args.push ⟨`compiler.postponeCompile, .ofBool true⟩
   return args
 
