@@ -192,39 +192,53 @@ end
 # Establish the defining equations on symbolic arguments. This enables native
 # computation only for the checked implementation of the operation, even if
 # the input gives an unrelated definition the same name and type.
+const FUEL_OPS = (:div, :mod, :gcd, :land, :lor, :xor)
+const NAT_LABELS = string.((:add, :mul, :pow, :sub, :beq, :ble, :shiftLeft, :shiftRight, FUEL_OPS...))
 function certifyop!(e::ExportEnv, id)
-    nat = e.nat[1]
-    if nat == 0
-        return
-    end
     parent, label = e.parts[id]
-    if parent != nat || !(label in ("add", "mul", "pow", "sub", "beq", "ble", "shiftLeft"))
+    if iszero(e.nat[1]) || parent != e.nat[1] || !(label in NAT_LABELS)
         return
     end
-    if !(isempty(declparams(e, e.declarations[id])))
+    if !isempty(declparams(e, e.declarations[id]))
+        reject("invalid native Nat signature")
+    end
+    op = Symbol(label)
+    if !isempty(e.deferred) || e.fuel <= 1 || !prerequisite(e, op)
         return
     end
-    return certifynative!(e, id, label)
+    if certifynative!(e, id, op)
+        e.native[id] = op
+    elseif !(op in FUEL_OPS)
+        reject("invalid defining equations for Nat.$label")
+    end
+    return nothing
 end
-# Record `label` as native for `id` when its equations check within a bounded fuel.
-function certifynative!(e::ExportEnv, id, label::AbstractString)
-    if e.fuel <= 1
-        return
+function prerequisite(e::ExportEnv, op)
+    dependency = op == :mul ? :add : op in (:pow, :shiftLeft) ? :mul : op == :shiftRight ? :div : nothing
+    if isnothing(dependency)
+        return true
     end
-    fuel, nomemo, alpha = e.fuel, e.nomemo, e.alpha
+    id = get(e.parts, (e.nat[1], String(dependency)), 0)
+    return get(e.native, id, :none) == dependency
+end
+# A failed symbolic match must leave neither branch assumptions nor scratch handles behind.
+function certifynative!(e::ExportEnv, id, op)
+    fuel, nomemo, alpha, depth = e.fuel, e.nomemo, e.alpha, e.depth
+    stack, exprs = length(e.stack), length(e.exprstack)
     budget = min(fuel - 1, 400_000)
     e.fuel, e.nomemo, e.alpha = budget, true, true
     return try
-        if certified(e, id, Symbol(label))
-            e.native[id] = Symbol(label)
-        end
+        withscratch(certified, e, id, op)
     catch err
-        if !(err isa Verdict)
+        if !(err isa UnsupportedRecursion || (op in FUEL_OPS && err isa Verdict))
             rethrow()
         end
+        false
     finally
+        truncate!(e.stack, stack)
+        truncate!(e.exprstack, exprs)
         e.fuel = fuel - (budget - e.fuel)
-        e.nomemo, e.alpha = nomemo, alpha
+        e.nomemo, e.alpha, e.depth = nomemo, alpha, depth
     end
 end
 struct Arithmetic
@@ -275,8 +289,11 @@ function certifiedby(a::Arithmetic, id, op::Symbol)::Bool
     if op == :sub
         return certifiedsub(a, id)
     end
-    if op == :shiftLeft
-        return certifiedshift(a, id)
+    if op in (:shiftLeft, :shiftRight)
+        return certifiedshift(a, id, op)
+    end
+    if op in FUEL_OPS
+        return verifyrecursion(a, id, op)
     end
     return certifiedcompare(a, id, op)
 end
@@ -312,13 +329,16 @@ function certifiedsub(a::Arithmetic, f)::Bool
         eq(a, call(a, f, a.x, a.zero), a.x) &&
         eq(a, call(a, f, a.x, s(a, a.y)), pred(call(a, f, a.x, a.y)))
 end
-function certifiedshift(a::Arithmetic, f)::Bool
-    mul = get(a.e.parts, (a.e.nat[1], "mul"), 0)
-    if !(get(a.e.native, mul, :none) == :mul)
-        return false
+function certifiedshift(a::Arithmetic, f, op)::Bool
+    two = mknat(a.e, UInt64(2))
+    base = call(a, f, a.x, a.zero)
+    step = call(a, f, a.x, s(a, a.y))
+    if op == :shiftRight
+        div = a.e.parts[(a.e.nat[1], "div")]
+        return eq(a, base, a.x) && eq(a, step, call(a, div, call(a, f, a.x, a.y), two))
     end
-    two = call(a, mul, mknat(a.e, UInt64(2)), a.x)
-    return eq(a, call(a, f, a.x, a.zero), a.x) && eq(a, call(a, f, a.x, s(a, a.y)), call(a, f, two, a.y))
+    mul = a.e.parts[(a.e.nat[1], "mul")]
+    return eq(a, base, a.x) && eq(a, step, call(a, f, call(a, mul, two, a.x), a.y))
 end
 function certifiedcompare(a::Arithmetic, f, op::Symbol)::Bool
     _, fid, tid = a.e.bools

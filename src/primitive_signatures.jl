@@ -1,6 +1,5 @@
-# Closed numeral reduction is part of Lean's kernel. For the operations using
-# well-founded or fuel-based definitions, enable it only when the checked
-# implementation and its transitive dependencies match the upstream prelude.
+# Only Int operations and ite use fingerprints of the checked definitions
+# and their dependencies. Nat operations are verified by their equations.
 const signatures = TOML.parsefile(joinpath(@__DIR__, "primitive_signatures.toml"))
 const NamePart = Union{String, Int}
 const NamePath = Vector{NamePart}
@@ -285,8 +284,6 @@ function enableprimitive!(e::ExportEnv, id)
         if e.alpha
             e.itehead = e.ite[1]
         end
-    else
-        e.native[id] = Symbol(label)
     end
 end
 

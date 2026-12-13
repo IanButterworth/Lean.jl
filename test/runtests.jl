@@ -730,8 +730,8 @@ end
 
 @testset "natural-number arithmetic" begin
     @test verdict(exporttext(Export(NATLINES))) == 0
-    @test verdict(exporttext(Export(FAKEADD))) == 0
-    @test verdict(exporttext(Export(FAKEBLE))) == 0
+    @test verdict(exporttext(Export(FAKEADD))) == 1
+    @test verdict(exporttext(Export(FAKEBLE))) == 1
     eq(a, b; kw...) = equal(NATLINES, a, b; kw...)
     @test eq(natlit(5), plus(natlit(2), natlit(3))) == 0
     @test eq(natlit(6), plus(natlit(2), natlit(3))) == 1
@@ -790,21 +790,25 @@ end
 end
 
 @testset "primitive arithmetic needs the checked definition" begin
-    # Exported definitions of Nat.add and Nat.ble that do not satisfy the
-    # defining equations compute as written, not as the primitive operations.
-    @test equal(FAKEADD, natlit(1), plus(natlit(1), natlit(2))) == 0
-    @test equal(FAKEADD, natlit(3), plus(natlit(1), natlit(2))) == 1
-    @test equal(FAKEADD, symbol(:x), plus(symbol(:x), symbol(:y))) == 0
-    @test equal(FAKEADD, natlit(0), plus(natlit(0), natlit(5))) == 0
-    @test equal(FAKEADD, natlit(5), plus(natlit(0), natlit(5))) == 1
-    @test equal(FAKEBLE, boolean(true), leq(natlit(5), natlit(3)); domain = :bool) == 0
-    @test equal(FAKEBLE, boolean(false), leq(natlit(5), natlit(3)); domain = :bool) == 1
-    @test equal(FAKEBLE, boolean(true), leq(symbol(:x), symbol(:y)); domain = :bool) == 0
+    # Reserved names must satisfy the equations. Under ordinary names the
+    # same functions still compute by unfolding, including on open inputs.
+    function ordinary(lines, a, b; domain = :nat)
+        text = exporttext(conversion(lines, domain, a, b))
+        return verdict(replace(text, "\"add\"" => "\"first\"", "\"ble\"" => "\"alwaysTrue\""))
+    end
+    @test ordinary(FAKEADD, natlit(1), plus(natlit(1), natlit(2))) == 0
+    @test ordinary(FAKEADD, natlit(3), plus(natlit(1), natlit(2))) == 1
+    @test ordinary(FAKEADD, symbol(:x), plus(symbol(:x), symbol(:y))) == 0
+    @test ordinary(FAKEADD, natlit(0), plus(natlit(0), natlit(5))) == 0
+    @test ordinary(FAKEADD, natlit(5), plus(natlit(0), natlit(5))) == 1
+    @test ordinary(FAKEBLE, boolean(true), leq(natlit(5), natlit(3)); domain = :bool) == 0
+    @test ordinary(FAKEBLE, boolean(false), leq(natlit(5), natlit(3)); domain = :bool) == 1
+    @test ordinary(FAKEBLE, boolean(true), leq(symbol(:x), symbol(:y)); domain = :bool) == 0
     @test equal(NATLINES, boolean(false), leq(natlit(5), natlit(3)); domain = :bool) == 0
     # Deep chains through the same definitions.
     chain(n) = (x, i) -> foldl((acc, _) -> eapp!(x, econst!(x, i.add), acc, enat!(x, 1)), 1:n; init = enat!(x, 1))
-    @test equal(FAKEADD, natlit(1), chain(300)) == 0
-    @test equal(FAKEADD, natlit(301), chain(300)) == 1
+    @test ordinary(FAKEADD, natlit(1), chain(300)) == 0
+    @test ordinary(FAKEADD, natlit(301), chain(300)) == 1
 end
 
 # Lambdas over `n` natural numbers returning the one bound at index `k`,
@@ -1238,6 +1242,8 @@ function addnode!(e, tag, a, b = 0)
     K.addnode!(e, length(e.nodes), K.Node(tag, a, b))
     return Int32(length(e.nodes))
 end
+include("nat_recursion.jl")
+
 @testset "shared partial applications keep the suffix in source order" begin
     e = K.ExportEnv()
     head = addnode!(e, K.Bound, 0)
