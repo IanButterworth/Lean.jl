@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Restore the pinned export
         id: export
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: Mathlib.ndjson
           key: mathlib-f749dfd084fc0727d107c7aaded7d492cebfc0b517cfaa7337d8a7578a6c0dec
@@ -42,8 +42,31 @@ jobs:
           opts=(-O3 --min-optlevel=3 --inline=yes --startup-file=no --threads=1 --project=.)
           julia "${opts[@]}" -e 'using Lean'
           cpu=$(awk '/Cpus_allowed_list/ {print $2}' /proc/self/status | cut -d, -f1 | cut -d- -f1)
+          if ! perf --version; then
+            sudo apt-get update -qq
+            sudo apt-get install -y linux-tools-common "linux-tools-$(uname -r)" || true
+          fi
+          perf stat -e instructions:u -- true || true
           perf=()
           if perf stat -e instructions:u -- true 2>&1 | grep -Eq '[0-9][[:space:]]+instructions:u'; then
             perf=(perf stat -e instructions:u)
           fi
           /usr/bin/time -v taskset -c "$cpu" "${perf[@]}" julia "${opts[@]}" bin/check.jl Mathlib.ndjson
+      - name: Measure translated instruction counts without relying on PMU access
+        shell: bash
+        run: |
+          set -euo pipefail
+          D="$RUNNER_TEMP/dr"
+          mkdir -p "$D"
+          curl -fLsS --retry 3 https://github.com/DynamoRIO/dynamorio/releases/download/release_11.3.0-1/DynamoRIO-Linux-11.3.0.tar.gz |
+            tar xz -C "$D" --strip-components=1
+          export LD_LIBRARY_PATH="$D/ext/lib64/release:$D/lib64/release"
+          gcc -shared -fPIC -O2 -DX86_64 -DLINUX -I"$D/include" -I"$D/ext/include" -L"$D/lib64/release" \
+            -L"$D/ext/lib64/release" -Wl,-rpath,"$D/ext/lib64/release" -o "$D/count.so" bench/count.c \
+            -ldrx -ldrreg -ldrmgr -ldynamorio
+          cpu=$(awk '/Cpus_allowed_list/ {print $2}' /proc/self/status | cut -d, -f1 | cut -d- -f1)
+          taskset -c "$cpu" "$D/bin64/drrun" -root "$D" -c "$D/count.so" -- "$(command -v julia)" \
+            -O3 --min-optlevel=3 --inline=yes --startup-file=no --threads=1 --project=. bin/check.jl Mathlib.ndjson \
+            2>blocks.log || { head -50 blocks.log; exit 1; }
+          grep ^Total blocks.log
+          python3 bench/blocks.py blocks.log

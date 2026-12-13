@@ -89,14 +89,43 @@ function checkedtype(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32)::Va
     key, h = evalkey(n, id, env, infersub(e, n, IDSUB, true))
     return getvalue(e, Val(:checked), key, h)
 end
-function inferspine(e::ExportEnv, id::Int32, env::Env, sub::Int32, check::Bool)::Value
-    base = length(e.exprstack)
+@cycleinline function inferarg(e::ExportEnv, t::Value, arg::Int32, env::Env, sub::Int32, check::Bool)::Value
+    fields = rec(e, t)
+    p = (fields.kind == KBINDER && fields.pi) ? t : reducetopi(e, t)
+    fields = p == t ? fields : rec(e, p)
+    if check
+        n = @inbounds e.nodes[arg]
+        if n.tag == Bound
+            v = envget(e, env, n.a)
+            if !(@defeq(e, boundtype(e, v), Value(fields.b)))
+                mismatch(arg)
+            end
+            return @instpi(e, p, readszero(@inbounds e.nodes[fields.a]) ? v : UNUSED)
+        end
+        checkargtype(e, n, arg, env, sub, Value(fields.b))
+    end
+    if !(readszero(@inbounds e.nodes[fields.a]))
+        return @instpi(e, p, UNUSED)
+    end
+    @instpi(e, p, @evaluate(e, arg, env, sub))
+end
+# Stop at a shared partial application and reuse its checked type. Saturated
+# lengths stay iterative, so the additional recursion is bounded per spine.
+@inline function collectargs!(e::ExportEnv, id::Int32)
     n = @inbounds e.nodes[id]
     while n.tag == App
         pushstack!(e, Val(:exprstack), n.b)
         id = n.a
         n = @inbounds e.nodes[id]
+        if n.uses >= 2 && 2 <= shortspinelength(n) < SPINE_LIMIT
+            break
+        end
     end
+    return id, n
+end
+function inferspine(e::ExportEnv, id::Int32, env::Env, sub::Int32, check::Bool)::Value
+    base = length(e.exprstack)
+    id, n = collectargs!(e, id)
     last = length(e.exprstack)
     if check && n.tag == Lam
         t, last = inferredex(e, id, n, env, sub, e.exprstack[last]), last - 1
@@ -104,7 +133,7 @@ function inferspine(e::ExportEnv, id::Int32, env::Env, sub::Int32, check::Bool):
         t = @infer(e, id, env, sub, check)
     end
     for i in last:-1:(base + 1)
-        t = inferarg(e, t, e.exprstack[i], env, sub, check)
+        t = @inferarg(e, t, e.exprstack[i], env, sub, check)
     end
     truncate!(e.exprstack, base)
     return t
@@ -351,26 +380,6 @@ end
 
 # A failed argument check, reported out of line.
 @noinline mismatch(arg::Int32) = reject("type mismatch at expression $(arg-1)")
-function inferarg(e::ExportEnv, t::Value, arg::Int32, env::Env, sub::Int32, check::Bool)::Value
-    fields = rec(e, t)
-    p = (fields.kind == KBINDER && fields.pi) ? t : reducetopi(e, t)
-    fields = p == t ? fields : rec(e, p)
-    if check
-        n = @inbounds e.nodes[arg]
-        if n.tag == Bound
-            v = envget(e, env, n.a)
-            if !(@defeq(e, boundtype(e, v), Value(fields.b)))
-                mismatch(arg)
-            end
-            return @instpi(e, p, readszero(@inbounds e.nodes[fields.a]) ? v : UNUSED)
-        end
-        checkargtype(e, n, arg, env, sub, Value(fields.b))
-    end
-    if !(readszero(@inbounds e.nodes[fields.a]))
-        return @instpi(e, p, UNUSED)
-    end
-    @instpi(e, p, @evaluate(e, arg, env, sub))
-end
 # A non-variable argument must have the expected domain; lambdas are checked against it directly.
 function checkargtype(e::ExportEnv, n::Node, arg::Int32, env::Env, sub::Int32, want::Value)::Nothing
     if n.tag == Lam && ispi(e, want)

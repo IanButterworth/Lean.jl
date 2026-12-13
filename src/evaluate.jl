@@ -256,14 +256,19 @@ end
 # Constant nodes are closed but may depend on the universe substitution.
 @inline function evalconsthead(e::ExportEnv, id::Int32, n::Node, sub::Int32)::Value
     s = leveldependent(n) ? sub : IDSUB
-    key = ClosedKey(id, s)
-    h = keyhash(key)
-    known = getvalue(e, Val(:evals), key, h)
-    if !(isnone(known))
-        return known
+    key = nodeword(id, s)
+    h = scopehash(key)
+    last = memoget(e.tables.heads, key, h)
+    if last != 0
+        return Value(last)
     end
+    return rememberhead!(e, n, s, key, h)
+end
+@noinline function rememberhead!(e, n, s, key, h)
     tick!(e)
-    return putvalue!(e, Val(:evals), key, h, mkconst(e, n.a, instantiate(e, n.b, s)))
+    v = mkconst(e, n.a, instantiate(e, n.b, s))
+    scopeput!(e.tables.heads, key, h, word(v))
+    return v
 end
 # The memo key of expression `id` in a scope, and its hash. A closed
 # expression ignores the environment; a level-independent one ignores the
@@ -302,6 +307,22 @@ end
     end
     return evalleaf(e, n, sub)
 end
+# Open binders are cached only in their canonical, trimmed scope. The raw
+# lookup in `evaluate` still avoids trimming when that scope is already canonical.
+@cycleinline function evalbindertrimmed(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, key::Key, h::UInt64)
+    inner = trim(e, env, id)
+    if inner != env
+        key = EnvKey(id, sub, inner)
+        h = keyhash(key)
+        known = getvalue(e, Val(:evals), key, h)
+        if !(isnone(known))
+            return known
+        end
+    end
+    tick!(e)
+    return putvalue!(e, Val(:evals), key, h, @closure(e, n, inner, sub, n.tag == Pi))
+end
+
 # `env` and `sub` are already normalized for this expression's support.
 @noinline function evalmiss(e::ExportEnv, id::Int32, env::Env, sub::Int32, key::Key, h::UInt64)::Value
     n = @inbounds e.nodes[id]
@@ -312,7 +333,7 @@ end
         if alphaactive(e)
             return evalbinderalpha(e, id, n, env, sub, key, h)
         end
-        return evalbindertrimmed(e, id, n, env, sub, key, h)
+        return @evalbindertrimmed(e, id, n, env, sub, key, h)
     end
     v = @evalnode(e, id, n, env, sub)
     return putvalue!(e, Val(:evals), key, h, v)
@@ -325,22 +346,6 @@ end
     end
     v = evalbindertrimmed(e, id, n, env, sub, key, h)
     return alpharemember!(e, alphakey, slot, id, env, v)
-end
-
-# Open binders are cached only in their canonical, trimmed scope. The raw
-# lookup in `evaluate` still avoids trimming when that scope is already canonical.
-@noinline function evalbindertrimmed(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, key::Key, h::UInt64)::Value
-    inner = trim(e, env, id)
-    if inner != env
-        key = EnvKey(id, sub, inner)
-        h = keyhash(key)
-        known = getvalue(e, Val(:evals), key, h)
-        if !(isnone(known))
-            return known
-        end
-    end
-    tick!(e)
-    return putvalue!(e, Val(:evals), key, h, @closure(e, n, inner, sub, n.tag == Pi))
 end
 
 # Constants, sorts and literals; kept out of line with their allocations.
@@ -473,10 +478,11 @@ end
 @cycleinline function evalspinerun(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, base::Int, len)::Value
     k = len < SPINE_LIMIT ? Int(len) : longspinelength(e, n)
     reserve!(e, Val(:stack), k)
-    e.stack.top = base + k
-    for i in k:-1:1
+    i = e.stack.top = base + k
+    while i > base
         x = iszero(n.c) ? @evaluate(e, n.b, env, sub) : envget(e, env, n.c - Int32(1))
-        @inbounds e.stack.items[base + i] = x
+        @inbounds e.stack.items[i] = x
+        i -= 1
         id = n.a
         n = @inbounds e.nodes[id]
     end
@@ -489,7 +495,7 @@ end
     return result
 end
 # Evaluate the arguments outermost first, each into its source position.
-@noinline function evalspine(e::ExportEnv, id::Int32, env::Env, sub::Int32)::Value
+@cycleinline function evalspine(e::ExportEnv, id::Int32, env::Env, sub::Int32)::Value
     base = e.stack.top
     n = @inbounds e.nodes[id]
     len = shortspinelength(n)
@@ -500,6 +506,28 @@ end
         end
     end
     return @evalspinerun(e, id, n, env, sub, base, len)
+end
+
+# Reuse the last value if the current scope agrees on every slot the application
+# reads. Remember this scope so a repeated visit can skip the agreement check.
+function evalopen(e::ExportEnv, id::Int32, env::Env, sub::Int32)::Value
+    key = nodeword(id, sub)
+    h = scopehash(key)
+    last = memoget(table(e, Val(:agrees)), key, h)
+    if evalopenagrees(e, id, env, key, h, last)
+        return Value(last % UInt32)
+    end
+    if isempty(env)
+        reject("free de Bruijn index")
+    end
+    v = if alphaactive(e)
+        evalopenalpha(e, id, env, sub)
+    else
+        tick!(e)
+        @evalspine(e, id, env, sub)
+    end
+    scopeput!(table(e, Val(:agrees)), key, h, UInt64(word(env)) << 32 | word(v))
+    return v
 end
 
 @noinline function longspinelength(e::ExportEnv, n::Node)::Int
@@ -636,8 +664,13 @@ end
 
 # Hash consecutive 32-bit argument handles. The word and doubleword CRC
 # operations compose identically, including when a prefix ends on an odd slot.
-@static if Sys.ARCH === :aarch64
+@static if Sys.ARCH === :x86_64
+    crcarg(h::UInt32, x::UInt32)::UInt32 =
+        ccall("llvm.x86.sse42.crc32.32.32", llvmcall, UInt32, (UInt32, UInt32), h, x)
+elseif Sys.ARCH === :aarch64
     crcarg(h::UInt32, x::UInt32)::UInt32 = ccall("llvm.aarch64.crc32cw", llvmcall, UInt32, (UInt32, UInt32), h, x)
+end
+@static if Sys.ARCH in (:aarch64, :x86_64)
     @inline function spinehash(h::UInt32, src::Memory{Value}, i::Int, hi::Int)::UInt32
         while i < hi
             pair = word(@inbounds src[i]) | (word(@inbounds src[i + 1]) << 32)

@@ -4,28 +4,6 @@
 
 @cycleinline force(e::ExportEnv, v::Value)::Value = isdelayed(e, v) ? forcedelayed(e, v) : v
 
-# Reuse the last value if the current scope agrees on every slot the application
-# reads. Remember this scope so a repeated visit can skip the agreement check.
-function evalopen(e::ExportEnv, id::Int32, env::Env, sub::Int32)::Value
-    key = nodeword(id, sub)
-    h = scopehash(key)
-    last = memoget(table(e, Val(:agrees)), key, h)
-    if evalopenagrees(e, id, env, key, h, last)
-        return Value(last % UInt32)
-    end
-    if isempty(env)
-        reject("free de Bruijn index")
-    end
-    v = if alphaactive(e)
-        evalopenalpha(e, id, env, sub)
-    else
-        tick!(e)
-        evalspine(e, id, env, sub)
-    end
-    scopeput!(table(e, Val(:agrees)), key, h, UInt64(word(env)) << 32 | word(v))
-    return v
-end
-
 @inline function evalopenagrees(e::ExportEnv, id::Int32, env::Env, key::UInt64, h::UInt64, last::UInt64)::Bool
     if iszero(last)
         return false
