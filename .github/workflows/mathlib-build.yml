@@ -1,0 +1,48 @@
+name: Clean Mathlib builds
+on:
+  push:
+    branches: [bench/mathlib-clean]
+permissions:
+  contents: read
+jobs:
+  lake:
+    uses: ./.github/workflows/mathlib-leg.yml
+    with: {mode: lake, leg: 1}
+  julia:
+    uses: ./.github/workflows/mathlib-leg.yml
+    with: {mode: julia, leg: 1}
+  lake2:
+    needs: lake
+    if: needs.lake.outputs.resume == 'yes'
+    uses: ./.github/workflows/mathlib-leg.yml
+    with: {mode: lake, leg: 2}
+  julia2:
+    needs: julia
+    if: needs.julia.outputs.resume == 'yes'
+    uses: ./.github/workflows/mathlib-leg.yml
+    with: {mode: julia, leg: 2}
+  lake3:
+    needs: lake2
+    if: needs.lake2.outputs.resume == 'yes'
+    uses: ./.github/workflows/mathlib-leg.yml
+    with: {mode: lake, leg: 3}
+  julia3:
+    needs: julia2
+    if: needs.julia2.outputs.resume == 'yes'
+    uses: ./.github/workflows/mathlib-leg.yml
+    with: {mode: julia, leg: 3}
+  compare:
+    if: always()
+    needs: [lake, julia, lake2, julia2, lake3, julia3]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: metrics-*
+          merge-multiple: true
+          path: results
+      - run: python3 bench/mathlib.py compare | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
