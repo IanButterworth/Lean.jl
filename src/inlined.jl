@@ -29,7 +29,7 @@ end
     return alpharemember!(e, alphakey, slot, id, env, v)
 end
 # Whether two environments hold the same values in the slots named by `mask`.
-function agree(e::ExportEnv, a::Env, b::Env, mask::UInt64)::Bool
+@inline function agree(e::ExportEnv, a::Env, b::Env, mask::UInt64)::Bool
     envs = e.store.envs
     while (mask != 0 && a != b)
         if (isempty(a) || isempty(b))
@@ -157,7 +157,7 @@ end
 
 @cycleinline function instdependent(e::ExportEnv, p::Value, arg::Value)::Value
     key = nodeword(ordinal(p), ordinal(arg))
-    known, _ = pairlookup(e.tables.insts, key)
+    known = memoget(e.tables.insts, key, scopehash(key))
     return iszero(known) ? newinst(e, p, arg, key) : Value(known)
 end
 # An untyped Pi caches its argument-independent result in the core column.

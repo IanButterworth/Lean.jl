@@ -183,7 +183,7 @@ function ctorfield(e::ExportEnv, name::Int32, index::Int32, v::Value)::Value
     return i <= nargs(e, v) ? argument(e, v, i) : NONE
 end
 
-function pushenv(e::ExportEnv, env::Env, v::Value)::Env
+@inline function pushenv(e::ExportEnv, env::Env, v::Value)::Env
     key = nodeword(ordinal(v), ordinal(env))
     known, slot = pairlookup(e.tables.envs, key)
     if !(iszero(known))
@@ -191,7 +191,7 @@ function pushenv(e::ExportEnv, env::Env, v::Value)::Env
     end
     return newenv(e, env, v, key, slot)
 end
-@noinline function newenv(e::ExportEnv, env::Env, v::Value, key::UInt64, slot::Int)::Env
+@inline function newenv(e::ExportEnv, env::Env, v::Value, key::UInt64, slot::Int)::Env
     tail = isempty(env) ? EMPTY_ENV_REC : envrec(e, env)
     sizeopen = tail.sizeopen + Int32(1)
     if sizeopen >= 0 && isopen(e, v)
@@ -242,8 +242,12 @@ function trimmed(e::ExportEnv, env::Env, mask::UInt64)::Env
         reject("free de Bruijn index")
     end
     inner = trimmed(e, node.tail, mask >> 1)
-    r = (inner == node.tail && isodd(mask)) ? env : pushenv(e, inner, isodd(mask) ? node.head : UNUSED)
+    r = rebuildenv(e, env, node, inner, isodd(mask) ? node.head : UNUSED)
     return putenv!(e, Val(:trims), key, h, r)
+end
+# A previously trimmed slot may already hold UNUSED. Preserve the original link in either case.
+@inline function rebuildenv(e, env, node, tail, head)
+    return (tail == node.tail && head == node.head) ? env : pushenv(e, tail, head)
 end
 # The trimmed environment when the mask has a single remaining slot.
 function trimlast(e::ExportEnv, env::Env, node::EnvRec, mask::UInt64)::Env
@@ -555,7 +559,7 @@ function forcedelayed(e::ExportEnv, v::Value)::Value
 end
 
 # Instantiate a closure with an argument.
-function enter(e::ExportEnv, b::Value, arg::Value)::Value
+@cycleinline function enter(e::ExportEnv, b::Value, arg::Value)::Value
     r = rec(e, b)
     n = @inbounds e.nodes[r.a]
     parent = Env(r.c)
@@ -569,24 +573,19 @@ instbound(e::ExportEnv, i::Int32, env::Env, arg::Value)::Value = iszero(i) ? arg
 @noinline function instfirst(e::ExportEnv, p::Value, arg::Value)::Value
     r = rec(e, p)
     if r.typed
-        return enter(e, p, arg)
+        return @enter(e, p, arg)
     end
     n = @inbounds e.nodes[r.a]
     if !readszero(n)
-        v = isclosed(n) ? @evaluate(e, r.a, EMPTY, r.d) : enter(e, p, UNUSED)
+        v = isclosed(n) ? @evaluate(e, r.a, EMPTY, r.d) : @enter(e, p, UNUSED)
         return setcore!(e, p, v)
     end
     setcore!(e, p, UNUSED)
     return @instdependent(e, p, arg)
 end
 @noinline function newinst(e::ExportEnv, p::Value, arg::Value, key::UInt64)::Value
-    v = enter(e, p, arg)
-    known, slot = pairlookup(e.tables.insts, key)
-    if iszero(known)
-        if pairinsert!(e.tables.insts, key, slot, word(v) % UInt32)
-            growtable!(e, Val(:insts))
-        end
-    end
+    v = @enter(e, p, arg)
+    scopeput!(e.tables.insts, key, scopehash(key), word(v))
     return v
 end
 
@@ -599,7 +598,7 @@ argsource(e::ExportEnv, pool::Bool)::Memory{Value} = pool ? e.store.args : e.sta
 argsource(e::ExportEnv, ::Nothing)::Memory{Value} = e.stack.items
 argat(e::ExportEnv, pool::Bool, j::Int)::Value = @inbounds argsource(e, pool)[j]
 
-function apply(e::ExportEnv, f::Value, pool::Bool, lo::Int, hi::Int)::Value
+@inline function apply(e::ExportEnv, f::Value, pool::Bool, lo::Int, hi::Int)::Value
     i = lo
     while i <= hi
         r = rec(e, f)
@@ -628,7 +627,7 @@ function applyvalues(e::ExportEnv, f::Value, xs)::Value
     truncate!(e.stack, base)
     return result
 end
-function apply(e::ExportEnv, f::Value, args::Union{Tuple, AbstractVector{Value}})
+@inline function apply(e::ExportEnv, f::Value, args::Union{Tuple, AbstractVector{Value}})
     return applyvalues(e, f, args)
 end
 function applyval(e::ExportEnv, f::Value, x::Value)
@@ -642,7 +641,7 @@ end
     return pushenv(e, env, readszero(n) ? argat(e, pool, i) : UNUSED)
 end
 # Bind nested lambdas at once and evaluate only the innermost body.
-@noinline function betarun(e::ExportEnv, f::Value, r::Rec, pool::Bool, i::Int, hi::Int)
+@inline function betarun(e::ExportEnv, f::Value, r::Rec, pool::Bool, i::Int, hi::Int)
     if r.typed
         return enter(e, f, argat(e, pool, i)), i + 1
     end
@@ -824,7 +823,7 @@ function storespineargs!(e::ExportEnv, r::Union{Nothing, Rec}, k::Int, pool, i::
     return base, n, open
 end
 
-@noinline function newspine!(
+@inline function newspine!(
         e::ExportEnv,
         slot::Int,
         h::UInt32,

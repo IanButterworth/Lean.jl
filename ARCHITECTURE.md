@@ -55,6 +55,10 @@ flowchart TD
     Continue -->|More groups| Next
 ```
 
+The importer counts uses of an application as a function, saturating at two. Type inference can then stop at a shared prefix and reuse a judgment for the same scope and universe parameters. It checks every remaining argument. Saturated spine lengths stay iterative to bound recursion.
+
+Constant heads, dependent Pi instantiations and recently inferred open applications use fixed-size tables. A lookup compares the full key. Inference also checks that the environments agree on the free variables and keeps checked and unchecked judgments separate. Collisions evict an entry and trigger recomputation. These tables are cleared with their value store before any handle is reused.
+
 See [environment.jl](src/environment.jl) for the store layout and [declarations.jl](src/declarations.jl) for the group lifecycle.
 
 ## 5. External Integrations / APIs

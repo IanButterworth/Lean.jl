@@ -1257,6 +1257,41 @@ end
     @test sizeof(K.Node) == 16
 end
 
+@testset "a cached prefix never discharges the remaining argument" begin
+    e = K.ExportEnv()
+    e.fuel = 100_000
+    prop = addnode!(e, K.SortTerm, K.ZERO)
+    arrow = prop
+    for _ in 1:3
+        arrow = addnode!(e, K.Pi, prop, arrow)
+    end
+    sort = K.mksort(e, K.ZERO)
+    f = K.mkvar(e, 0, K.evaluate(e, arrow, K.EMPTY, K.IDSUB))
+    x = K.mkvar(e, 1, sort)
+    env = K.pushenv(e, K.pushenv(e, K.EMPTY, x), f)
+    fn, arg = addnode!(e, K.Bound, 0), addnode!(e, K.Bound, 1)
+    prefix = addnode!(e, K.App, addnode!(e, K.App, fn, arg), arg)
+    good = addnode!(e, K.App, prefix, arg)
+    bad = addnode!(e, K.App, prefix, fn)
+    @test K.infer(e, good, env, K.IDSUB, true) == sort
+    @test K.infer(e, bad, env, K.IDSUB, false) == sort
+    @test_throws K.Verdict K.infer(e, bad, env, K.IDSUB, true)
+end
+
+@testset "collisions evict only the matching cache slot" begin
+    e = K.ExportEnv()
+    for table in (e.tables.heads, e.tables.insts, e.tables.inferagrees)
+        first, second = UInt64(1), UInt64(2)
+        h = K.scopehash(first)
+        K.scopeput!(table, first, h, UInt64(17))
+        K.scopeput!(table, second, h, UInt64(19))
+        @test K.memoget(table, first, h) == 0
+        @test K.memoget(table, second, h) == 19
+        K.clear!(table)
+        @test K.memoget(table, second, h) == 0
+    end
+end
+
 @testset "head memo belongs to exactly one store generation" begin
     e = K.ExportEnv()
     id = addnode!(e, K.ConstTerm, 7, 1)

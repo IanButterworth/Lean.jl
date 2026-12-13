@@ -22,7 +22,6 @@ function retained(e::ExportEnv)::Int
     return t.spines.count +
         length(t.evals) +
         length(t.envs) +
-        length(t.insts) +
         length(t.checked) +
         length(t.inferred) +
         length(t.verdicts)
