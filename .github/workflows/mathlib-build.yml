@@ -1,0 +1,11 @@
+name: Paired Mathlib clean builds
+on:
+  push:
+    branches: [bench/mathlib-native]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  julia-first:
+    uses: ./.github/workflows/mathlib-leg.yml
+    with: {first: julia, second: lake}
