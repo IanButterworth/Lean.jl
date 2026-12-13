@@ -158,7 +158,7 @@ end
 @cycleinline function instdependent(e::ExportEnv, p::Value, arg::Value)::Value
     key = nodeword(ordinal(p), ordinal(arg))
     known = memoget(e.tables.insts, key, scopehash(key))
-    return iszero(known) ? newinst(e, p, arg, key) : Value(known)
+    return iszero(known % UInt32) ? newinst(e, p, arg, key) : Value(known)
 end
 # An untyped Pi caches its argument-independent result in the core column.
 # UNUSED distinguishes a dependent codomain from an unexamined one (NONE).

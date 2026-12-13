@@ -229,8 +229,8 @@ end
 # Capacity, in slots, of every sized table in a `ValueTables`.
 const DURABLE_SIZES = (
     evals = 1 << 17,
-    heads = 1 << 18,
-    agrees = 1 << 20,
+    heads = 1 << 20,
+    agrees = 1 << 22,
     closures = 1 << 18,
     envs = 1 << 16,
     trims = 1 << 16,
@@ -242,11 +242,11 @@ const DURABLE_SIZES = (
     rules = 1 << 10,
     verdicts = 1 << 14,
     failures = 1 << 10,
-    insts = 1 << 20,
+    insts = 1 << 22,
     locals = 1 << 10,
     checked = 1 << 15,
     inferred = 1 << 15,
-    inferagrees = 1 << 20,
+    inferagrees = 1 << 22,
 )
 # Scratch tables are cleared after every inductive or quotient group.
 const SCRATCH_SIZES = (
@@ -303,8 +303,21 @@ end
 function ValueTables(sizes)
     return ValueTables(evaltables(sizes)..., checkingmemos(sizes)...)
 end
+# Allocate wide, direct-mapped caches only once the live semantic store has
+# grown. Tiny streams and the isolated scratch store keep small windows.
+const INITIAL_WINDOWS = (heads = 1 << 14, agrees = 1 << 16, insts = 1 << 16, inferagrees = 1 << 16)
 function ValueTables()
-    return ValueTables(DURABLE_SIZES)
+    return ValueTables(merge(DURABLE_SIZES, INITIAL_WINDOWS))
+end
+
+# These four windows contain optional exact-key hits. Discarding them leaves
+# every handle valid, including those in the interning and proof tables.
+function widenwindows(t::ValueTables)
+    fields = ntuple(Val(fieldcount(ValueTables))) do i
+        name = fieldname(ValueTables, i)
+        return haskey(INITIAL_WINDOWS, name) ? ScopeWindow(DURABLE_SIZES[name]) : getfield(t, i)
+    end
+    return ValueTables(fields...)
 end
 function scratchtables()
     return ValueTables(SCRATCH_SIZES)
