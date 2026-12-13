@@ -1243,6 +1243,25 @@ function addnode!(e, tag, a, b = 0)
     return Int32(length(e.nodes))
 end
 include("nat_recursion.jl")
+@testset "Pi parameters of nested containers" begin
+    e = skipenv()
+    nat = addnode!(e, K.ConstTerm, 7, 1)
+    tree = addnode!(e, K.ConstTerm, 8, 1)
+    family = K.evaluate(e, tree, K.EMPTY, K.IDSUB)
+    families, ids = [family], Int32[8]
+    accepts(v) = K.containerparameter(e, v, K.Value[], families, ids)
+    function arrow(dom, body, env = K.EMPTY)
+        return K.evaluate(e, addnode!(e, K.Pi, dom, body), env, K.IDSUB)
+    end
+    @test accepts(arrow(nat, tree))
+    @test !accepts(arrow(tree, nat))
+    type = addnode!(e, K.SortTerm, K.universe!(e.universes, K.LSucc, K.ZERO))
+    @test accepts(arrow(type, addnode!(e, K.Bound, 0)))
+    localtype = K.mkvar(e, 0, K.evaluate(e, type, K.EMPTY, K.IDSUB))
+    captured = arrow(nat, addnode!(e, K.Bound, 1), K.pushenv(e, K.EMPTY, localtype))
+    @test !accepts(captured)
+    @test K.containerparameter(e, captured, [localtype], families, ids)
+end
 @testset "growing the scope windows preserves the store" begin
     e = skipenv()
     old = e.tables

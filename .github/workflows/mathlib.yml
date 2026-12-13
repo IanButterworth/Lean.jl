@@ -51,12 +51,12 @@ jobs:
         if: steps.probe.outputs.available == 'true'
         with:
           version: '1.14.0-beta2'
-      - name: Measure both Lean.jl revisions and single-threaded nano-lean
+      - name: Measure Lean.jl and single-threaded nano-lean
         if: steps.probe.outputs.available == 'true'
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD:src)" = fa78219aa8ab5618713e0f165050d06c8d0860cf
+          test "$(git rev-parse HEAD:src)" = 8c73e8233bd5561c0ae3ab5ab102f0177339acb9
           cpu=$(awk '/Cpus_allowed_list/ {print $2}' /proc/self/status | cut -d, -f1 | cut -d- -f1)
           echo "CPU $cpu"
           # Only perf needs privileges. Drop to the runner before exec, identically for all runs.
@@ -65,14 +65,10 @@ jobs:
               /usr/bin/setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --reset-env -- "$@"
           }
           measure /usr/bin/true
-          git fetch --depth=1 origin 37ab6ea9e3d2b018684968a067788c63c48070c5
-          git worktree add --detach "$RUNNER_TEMP/original" FETCH_HEAD
-          for path in "$GITHUB_WORKSPACE" "$RUNNER_TEMP/original"; do
-            echo "Checking $path"
-            opts=(-O3 --min-optlevel=3 --inline=yes --startup-file=no --threads=1 --project="$path")
-            julia "${opts[@]}" -e 'using Lean'
-            measure "$(command -v julia)" "${opts[@]}" "$path/bin/check.jl" "$GITHUB_WORKSPACE/Mathlib.ndjson"
-          done
+          opts=(-O3 --min-optlevel=3 --inline=yes --startup-file=no --threads=1 --project="$GITHUB_WORKSPACE")
+          julia "${opts[@]}" -e 'using Lean'
+          echo "Checking Lean.jl"
+          measure "$(command -v julia)" "${opts[@]}" "$GITHUB_WORKSPACE/bin/check.jl" "$GITHUB_WORKSPACE/Mathlib.ndjson"
           git clone --depth 1 --branch v0.4.7 https://github.com/sdiehl/nano-lean.git "$RUNNER_TEMP/nano"
           cd "$RUNNER_TEMP/nano"
           test "$(git rev-parse HEAD)" = e2ebd9740da8b5e83b4acae5ab4323d4652c1087
