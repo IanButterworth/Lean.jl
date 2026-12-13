@@ -65,9 +65,16 @@ Lake still resolves dependencies and handles its normal build traces. The
 driver never rewrites the lakefile. Treat new packages as executable code,
 including during configuration, and isolate untrusted projects externally.
 
-The result is a source check. It does not validate all compiler backends,
-link executables, run tests or invoke the independent Julia kernel. As with
-ordinary Lake builds, warnings such as `sorry` can occur in successful builds.
+The driver then streams the local modules' safe declarations, including private
+proofs, and their transitive dependencies to the Julia kernel. Success requires
+the Julia checker to accept this export and find every requested declaration.
+The driver writes Lake diagnostics to stderr and the kernel summary to stdout.
+Unsafe and partial implementations are excluded as roots. References to
+unsupported declarations can still cause verification to fail. As with ordinary
+Lean, axioms and `sorry` can occur in accepted declarations. This checks source
+and proof terms. It skips linking and tests. Exporting and independently
+checking a large dependency closure can cost more than skipping code generation.
+
 Run a regular `Lean.build` before using the generated files for execution,
 the editor, or `Lean.import_module`. Lake can rebuild the affected modules
 without a manual clean. Use a fresh checkout to avoid displacing an existing
@@ -127,7 +134,8 @@ starts a fresh `lake env lean --stdin` process. Both `build` and `elaborate`
 accept `stdout` and `stderr` streams and throw `ProcessFailedException` on
 nonzero exit. Lake projects and Lean snippets can execute arbitrary code.
 
-Julia kernel verification is explicit. Rebuild after changing sources, then
+For ordinary `lake build` subprocesses, request Julia verification explicitly.
+Rebuild after changing sources, then
 use `Lean.import_module` to stream the built module from `lake env leanexport`
 into a fresh Julia kernel. Pass fully qualified names to check just those
 declarations and their dependencies. Omitting the names includes the entire
@@ -166,10 +174,12 @@ Lean.check(b, "correct")           # recheck and return only the count
 
 Supply module names when constructing the base environment. With no names,
 Lean uses its default prelude. Each elaboration accepts commands, returns a new
-environment and leaves its input usable. Errors throw `Lean.ElaborationError`.
-The live environment uses Lean's own kernel. Only `snapshot` and `check` send
-selected declarations to the independent Julia kernel. The selected NDJSON
-export is buffered in memory.
+environment and leaves its input usable. The official frontend checks its
+declarations as usual. Both `elaborate(env, ...)` and `update!` also send new
+safe declarations relative to the base and their dependencies to the Julia
+kernel before publishing a snapshot. The selected NDJSON is buffered in
+memory. Lean errors throw `Lean.ElaborationError`. Julia kernel errors throw
+`Lean.Verdict`. These checks cannot undo IO that has already occurred.
 
 **Use only trusted projects and source code.** Commands can perform IO or
 terminate the Julia process. The embedded runtime shares Julia's working
@@ -178,6 +188,31 @@ including their initializers and mapped regions. Constructing the same base
 again returns the original snapshot. Restart Julia after rebuilding imports
 or when switching projects or import lists. For isolated evaluations use
 `Lean.elaborate(p, source)` or the `lean"..."` literal.
+
+### Prove goals and search for instances in Julia
+
+```julia
+proof = Lean.prove(base, "both", "∀ (P Q : Prop), P → Q → P ∧ Q",
+                   "intro P Q p q; constructor; assumption; exact q")
+dict = Lean.synthesize(proof, "listEq", "DecidableEq (List Nat)")
+Lean.elaborate(dict, "#check both\n#check listEq")
+```
+
+The Julia interpreter accepts `intro`, `apply`, `exact`, `assumption`, `constructor`,
+`rfl` and `infer_instance`. Use newlines or semicolons to separate instructions.
+Use `first | script | script` to try complete alternatives. Give `apply` and
+`exact` one local or fully qualified name. Targets must be fully determined
+Lean types. Julia specializes frequently used instruction sequences with
+a generated function. Identifiers stay runtime data.
+
+`synthesize` runs the same Julia search as `infer_instance`. Lean supplies the
+candidate index, primitive goal operations and unification. Julia searches in
+priority order, backtracks over premises and prunes active cycles. Search is
+bounded to 512 candidate attempts. This is incomplete for general instance
+problems, including cases that need tabling or delayed output parameters.
+The result is a checked declaration for proof use. No executable code is
+generated for the dictionary. These APIs do not intercept arbitrary
+`.lean` files, macros or the official elaborator's internal typeclass calls.
 
 ### Incremental editing
 

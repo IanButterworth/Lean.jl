@@ -62,11 +62,11 @@ function bridgepath(root)
 end
 
 # Resolve elan in the target directory without loading the project twice.
-function checkbuildcmd(project::Project, names)
+function checkbuildcmd(project::Project, names, manifest)
     foreach(nameparts, names)
     root = checktoolchain(realpath(readchomp(Cmd(`lean --print-prefix`; dir = project.dir))))
-    driver = cachedtool(root, "CheckBuild", "check-build", ["-lLake_shared"])
-    return Cmd(`$driver $root $names`; dir = project.dir)
+    driver = cachedtool(root, "CheckBuild", "check-build", ["-lLake_shared", "-lLeanExport"])
+    return Cmd(`$driver $manifest $root $names`; dir = project.dir)
 end
 
 function loadbridge(root)

@@ -86,7 +86,12 @@ first. For eligible modules it adds `compiler.postponeCompile` to Lake's setup
 options and answers ordinary imports with Lake's public olean and its trace.
 This avoids forcing the server's IR build on every import. Dependencies retain
 their package settings. The mode reuses Lake's jobs, failure propagation and
-trace invalidation. Run `test/checkbuild.jl` for a mixed graph and a subsequent
+trace invalidation. The driver collects exact artifact paths from completed
+Lake jobs. It imports private parts so that proof bodies are available even
+when the public interface exposes only a signature. One export per build
+shares dependency tables across modules. A separate manifest holds exported
+name IDs. Julia checks the stream and looks up each ID in its checked
+declaration table before returning. Run `test/checkbuild.jl` for a mixed graph and a subsequent
 regular build. See the [benchmark procedure](README.md#measure-first-build-cost).
 
 ### Embedded frontend
@@ -104,6 +109,21 @@ immutable branches. The adapter collects Lean diagnostics and uses
 imported recursors once and adds each branch's local recursors when exporting
 a selection. The Julia checker always receives a fresh, complete dependency
 closure and verifies the presence of each requested root.
+
+Each embedded run and edit checks the safe additions to its document base
+before handing the new environment to the caller. This can repeat verification
+of declarations in a reused prefix. Kernel verdicts are never reused.
+
+[Julia tactics](src/tactics.jl) operate on persistent Lean goal snapshots.
+The adapter retains the core and metavariable contexts, so a failed branch
+cannot mutate its parent. [Instance search](src/instances.jl) uses a bounded
+depth-first traversal with live choice points across siblings. The native
+adapter matches one rule at a time. The final closed term must pass Lean's
+declaration check and the independent Julia kernel. On the third execution
+of an opcode shape the Julia compiler specializes a straight-line method.
+The cache admits at most 128 shapes of at most 32 instructions each. The
+interpreter handles longer or uncached programs. User text never enters the
+generated syntax tree.
 
 [Session](src/session.jl) offers the last successful snapshot for a given
 document to Lean. Every successful revision multiplies existing scores by

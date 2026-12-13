@@ -55,13 +55,30 @@ end
 function frontend(env, op, file, source, old)
     fn = env.handle.call
     state, output = nativecall(fn, op, env.handle, old, file, source)
-    return Environment(env.project, env.imports, NativeHandle(fn, state)), output
+    next = Environment(env.project, env.imports, NativeHandle(fn, state))
+    if op == "run" || op == "edit"
+        checkadditions(env, next)
+    end
+    return next, output
+end
+
+function checkadditions(base, next)
+    _, bytes = nativecall(next.handle.call, "additions", next.handle, base.handle, "", "")
+    if isempty(bytes)
+        return
+    end
+    io = IOBuffer(bytes)
+    roots = split(readline(io))
+    state, _ = onlargestack(() -> checkedexport(io))
+    verifyroots(state, roots)
+    return
 end
 
 """
     Lean.elaborate(env::Lean.Environment, source; stdout, filename = "<input>")
 
-Elaborate commands in process and return a new environment. Provide imports
+Elaborate commands in process, check new safe declarations in Julia and
+return a new environment. Provide imports
 when creating the base environment. On failure throw `Lean.ElaborationError`
 with the Lean diagnostics. The original environment remains usable.
 """

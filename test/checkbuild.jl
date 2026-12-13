@@ -25,7 +25,9 @@ function writelibrary(dir)
         public import Lib.Value
         meta import Lib.Tool
         #eval tool
-        example : pureValue = 123 := by rfl
+        private theorem hidden : pureValue = 123 := by rfl
+        public theorem visible : pureValue = 123 := hidden
+        unsafe def excluded : Nat := 0
         """
     )
 end
@@ -64,7 +66,9 @@ end
         writelibrary(dir)
         config = joinpath(dir, "lakefile.toml")
         original = read(config)
-        p = Lean.build(; dir, check_only = true)
+        output = IOBuffer()
+        p = Lean.build(; dir, check_only = true, stdout = output)
+        @test occursin("Julia kernel checked 5 declaration roots", String(take!(output)))
         @test read(config) == original
         verifyoutputs(dir)
         verifyfailures(p)
@@ -74,9 +78,16 @@ end
 @testset "Legacy library and Lean DSL" begin
     mktempdir() do dir
         write(joinpath(dir, "lakefile.lean"), "import Lake\nopen Lake DSL\npackage sample\nlean_lib Lib\n")
-        write(joinpath(dir, "Lib.lean"), "def answer := 42\n")
+        write(joinpath(dir, "Lib.lean"), "def answer := 42\npartial def loop (n : Nat) : Nat := loop n\n")
         @test_throws ProcessFailedException Lean.build(; dir, check_only = true, stdout = devnull, stderr = devnull)
         p = Lean.build("Lib"; dir, check_only = true)
         @test isfile(joinpath(p.dir, ".lake", "build", "lib", "lean", "Lib.olean"))
     end
+end
+
+
+@testset "Kernel verification requires exported declarations" begin
+    state = Lean.ExportEnv()
+    @test_throws Lean.Verdict Lean.verifyroots(state, ["0"])
+    @test_throws Lean.Verdict Lean.verifyroots(state, ["1"])
 end

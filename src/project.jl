@@ -25,21 +25,21 @@ end
     Lean.build([project::Lean.Project], args...; check_only = false, stdout, stderr) -> Lean.Project
     Lean.build(args...; dir = pwd(), stdout, stderr) -> Lean.Project
 
-Run the official `lake build` and return the project after success. With no
-arguments Lake builds the default targets. Pass each target or option as one
-string, for example `Lean.build("Mathlib", "+Demo:olean")`. Lake diagnostics
-go to the caller's streams. A nonzero exit throws `ProcessFailedException`.
+Run `lake build` with one argument per string and return the project on success.
 
-With `check_only = true`, check named root libraries or the default libraries
-with Lean 4.36.0. Skip executable targets and defer unneeded code generation.
-Use a regular build before importing artifacts for execution or Julia verification.
+With `check_only = true`, check root libraries with Lean 4.36.0 and skip linking.
+Verify local safe declarations and their dependencies with the Julia kernel.
+Use a regular build before importing the resulting artifacts for execution.
 """
 function build(
         project::Project, args::AbstractString...; check_only::Bool = false,
         stdout::IO = Base.stdout, stderr::IO = Base.stderr
     )
-    cmd = check_only ? checkbuildcmd(project, args) : lakecmd(project, "build", args...)
-    run(pipeline(cmd; stdout, stderr))
+    if check_only
+        checklibraries(project, args, stdout, stderr)
+    else
+        run(pipeline(lakecmd(project, "build", args...); stdout, stderr))
+    end
     return project
 end
 
@@ -124,7 +124,7 @@ end
 
 # A missing module makes leanexport exit with no output. Let open propagate
 # that process failure before treating an empty successful export as invalid.
-function checkexport(cmd::Cmd)
+function checkexport(cmd)
     result = open(cmd) do io
         return eof(io) ? nothing : onlargestack(() -> checkedexport(io))
     end
@@ -179,4 +179,27 @@ and return only the number of checked groups.
 """
 function check(project::Project, module_name::AbstractString, declarations::AbstractString...)
     return import_module(project, module_name, declarations...).groups
+end
+
+# Match exporter IDs directly so private, numeric and escaped names survive the round trip.
+function verifyroots(env, manifest)
+    roots = 0
+    for line in manifest
+        id = name(env, parse(Int, line))
+        if !haskey(env.declarations, id)
+            reject("unchecked declaration in library export (name ID $line)")
+        end
+        roots += 1
+    end
+    return roots
+end
+
+function checklibraries(project, args, stdout, stderr)
+    return mktempdir() do dir
+        manifest = joinpath(dir, "roots")
+        cmd = checkbuildcmd(project, args, manifest)
+        env, groups = checkexport(pipeline(cmd; stderr))
+        roots = verifyroots(env, eachline(manifest))
+        println(stdout, "Julia kernel checked $roots declaration roots in $groups groups including dependencies")
+    end
 end

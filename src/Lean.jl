@@ -54,6 +54,8 @@ include("check.jl")
 include("project.jl")
 include("native.jl")
 include("frontend.jl")
+include("instances.jl")
+include("tactics.jl")
 include("session.jl")
 include("workload.jl")
 

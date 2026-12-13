@@ -130,6 +130,64 @@ function checkthreads(env)
     return
 end
 
+function checktactics(base)
+    target = "∀ (P Q : Prop), P → Q → P ∧ Q"
+    for i in 1:4
+        proof = Lean.prove(base, "both", target, "intro P Q p$i q; constructor; exact p$i; assumption")
+        @test haskey(proof, "both")
+        @test !haskey(base, "both")
+    end
+    ops, args = Lean.parsetactics("intro P Q a b; constructor; exact a; assumption")
+    @test Lean.TACTIC_SHAPES[Tuple(ops)] == 3
+    @test !isempty(code_typed(Lean.compiledproof, (Lean.ProofState, typeof(Val(Tuple(ops))), typeof(args))))
+    @test haskey(Lean.prove(base, "idP", "∀ (P : Prop), P → P", "intro P h\napply h"), "idP")
+    @test haskey(Lean.prove(base, "eq", "Demo.answer = 42", "rfl"), "eq")
+    @test_throws ArgumentError Lean.prove(base, "bad", "False", "run_tac foo")
+    @test_throws Lean.ElaborationError Lean.prove(base, "bad", "False", "exact True.intro")
+    @test_throws Lean.ElaborationError Lean.prove(base, "bad", "True ∧ True", "constructor; exact True.intro")
+    @test_throws Lean.ElaborationError Lean.prove(base, "bad", "True", "constructor; assumption")
+    @test !haskey(base, "bad")
+    return
+end
+
+function checkchoices(base)
+    target = "∀ (P : Prop), P → P"
+    script = "first | intro P h; rfl | intro P | intro P x; assumption"
+    for _ in 1:4
+        @test haskey(Lean.prove(base, "rollBack", target, script), "rollBack")
+    end
+    @test_throws ArgumentError Lean.prove(base, "bad", "True", "first | constructor | eval foo")
+    @test_throws Lean.ElaborationError Lean.prove(base, "bad", "False", "first | rfl | assumption")
+    return
+end
+
+function instancerules(base)
+    return Lean.elaborate(
+        base, """
+        class Missing (α : Type) where val : α
+        class Sample (α : Type) where val : α
+        instance : Sample Nat := ⟨23⟩
+        instance [Sample α] [Sample β] : Sample (α × β) := ⟨(Sample.val, Sample.val)⟩
+        instance (priority := 2000) [Missing Nat] : Sample Nat := ⟨13⟩
+        instance (priority := 3000) [s : Sample Nat] : Sample Nat := s
+        """
+    )
+end
+
+function checkinstances(base)
+    rules = instancerules(base)
+    env = Lean.synthesize(rules, "pair", "Sample (Nat × Nat)")
+    @test haskey(env, "pair")
+    Lean.elaborate(env, "example : pair.val = (23, 23) := by rfl")
+    @test haskey(Lean.synthesize(base, "dict", "Inhabited (Nat × Bool)"), "dict")
+    @test haskey(Lean.synthesize(base, "eqList", "DecidableEq (List Nat)"), "eqList")
+    target = "∀ {α : Type} [s : Sample α], Sample α"
+    @test haskey(Lean.prove(rules, "localDict", target, "intro α s; infer_instance"), "localDict")
+    @test_throws Lean.ElaborationError Lean.synthesize(rules, "bad", "Missing Nat")
+    @test_throws Lean.ElaborationError Lean.synthesize(rules, "bad", "Nat")
+    return
+end
+
 @testset "Embedded official frontend" begin
     mktempdir() do tmp
         p = embeddedproject(mkdir(joinpath(tmp, "Lean × Julia")))
@@ -142,6 +200,9 @@ end
         checkedits(base)
         checkretention(base)
         checkthreads(base)
+        checktactics(base)
+        checkchoices(base)
+        checkinstances(base)
         @test pwd() == before
     end
 end

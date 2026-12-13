@@ -27,7 +27,7 @@ end
 
 function compare(repo, target, pairs)
     rev = readchomp(`git -C $repo rev-parse HEAD`)
-    setup = @elapsed Lean.checkbuildcmd(Lean.Project(repo), (target,))
+    setup = @elapsed Lean.checkbuildcmd(Lean.Project(repo), (target,), "roots")
     println((; rev, target, setup))
     for i in 1:pairs
         results = map((iseven(i), isodd(i))) do check_only
