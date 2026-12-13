@@ -49,13 +49,23 @@ def skipIR (libs : Array LeanLib) : FetchM Names := do
           todo := todo.push (dep, force || imp.isMeta || imp.importAll)
   return fast
 
--- Let Lake include this option in the module trace, so an ordinary build
--- knows to rebuild the missing code without a manual clean.
+-- Leave explicit diagnostics and strict builds alone. Otherwise, proof
+-- verification does not need default lint sets. Both options go into Lake's
+-- trace so a subsequent normal build restores its own diagnostics and code.
+def checkOptions (m : Module) (defer : Bool) : Array Lean.LeanOption := Id.run do
+  let opts := m.leanOptions.values
+  let mut args := m.lib.config.leanOptions
+  let explicit := [`linter.all, `weak.linter.all, `warningAsError, `weak.warningAsError]
+  unless explicit.any opts.contains || (m.leanArgs ++ m.weakLeanArgs).any
+      (fun a => a.contains "warningAsError" || a.contains "linter.all=") do
+    args := args.push ⟨`linter.all, .ofBool false⟩
+  if defer then args := args.push ⟨`compiler.postponeCompile, .ofBool true⟩
+  return args
+
 def presetup (fast : Names) : ModuleFacetConfig Module.presetupFacet :=
   mkFacetJobConfig (buildable := false) fun m => do
-    if m.pkg.wsIdx != 0 || !fast.contains m.name then return ← Module.presetupFacetConfig.run m
-    let cfg := m.lib.config
-    let cfg := { cfg with leanOptions := cfg.leanOptions.push ⟨`compiler.postponeCompile, .ofBool true⟩ }
+    if m.pkg.wsIdx != 0 then return ← Module.presetupFacetConfig.run m
+    let cfg := { m.lib.config with leanOptions := checkOptions m (fast.contains m.name) }
     Module.presetupFacetConfig.run { m with lib := { m.lib with config := cfg } }
 
 -- Lake 4.36 normally requests IR even for a data-only import (also serves

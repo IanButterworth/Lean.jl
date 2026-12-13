@@ -1,0 +1,86 @@
+name: Same-runner clean build pair
+on:
+  workflow_call:
+    inputs:
+      first: {required: true, type: string}
+      second: {required: true, type: string}
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      MATHLIB_NO_CACHE_ON_UPDATE: '1'
+      LAKE_ARTIFACT_CACHE: 'false'
+      LAKE_NO_CACHE: 'true'
+      LEAN_NUM_THREADS: '4'
+      FIRST: ${{ inputs.first }}
+      SECOND: ${{ inputs.second }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare disposable runner and Lean
+        shell: bash
+        run: |
+          lscpu
+          free -h
+          df -h .
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          if [[ $(df --output=avail -k . | tail -1) -gt 34603008 ]]; then
+            sudo fallocate -l 8G /mnt/mathlib-swap
+            sudo chmod 600 /mnt/mathlib-swap
+            sudo mkswap /mnt/mathlib-swap
+            sudo swapon /mnt/mathlib-swap
+          fi
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 4 https://github.com/leanprover/elan/releases/latest/download/elan-x86_64-unknown-linux-gnu.tar.gz -o elan.tgz
+          tar xf elan.tgz
+          ./elan-init -y --no-modify-path --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          "$HOME/.elan/bin/elan" toolchain install leanprover/lean4:v4.36.0
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.14.0-beta2'
+      - name: Fetch pinned sources and prepare the JS dependency
+        shell: bash
+        run: |
+          git clone --depth 1 --branch v4.36.0 https://github.com/leanprover-community/mathlib4.git mathlib
+          cd mathlib
+          test "$(git rev-parse HEAD)" = fc4f59e577feb1a4956671bc04ac18aaaf8cd842
+          lean --version
+          lake env true
+          git diff --exit-code -- lake-manifest.json lean-toolchain lakefile.lean
+          (cd .lake/packages/proofwidgets && lake build widgetJsAll)
+          test -z "$(find . -name '*.olean' -path '*/build/*' -print -quit)"
+          df -h .
+          cp -a . ../pristine
+      - name: Prepare Julia package and driver outside the timed region
+        run: |
+          time julia --startup-file=no --project=. -e 'using Lean; Lean.checkbuildcmd(Lean.Project("mathlib"), ("Mathlib",), "unused")'
+      - name: First clean build (${{ inputs.first }})
+        run: python3 -u bench/mathlib.py "$FIRST"
+      - name: Switch to the identical unbuilt checkout at the same path
+        run: |
+          mv mathlib completed
+          mv pristine mathlib
+          df -h .
+      - name: Second clean build (${{ inputs.second }})
+        run: python3 -u bench/mathlib.py "$SECOND"
+      - name: Validate and compare
+        shell: bash
+        run: python3 bench/mathlib.py compare | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Record final diagnostics
+        if: always()
+        run: |
+          df -h .
+          free -h
+          tail -80 build.log || true
+          cat results/*.json || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: metrics-${{ inputs.first }}-first
+          path: results/
+          retention-days: 7

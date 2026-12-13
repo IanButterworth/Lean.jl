@@ -24,6 +24,25 @@ function toolchain(p::Project)
     return root, join(paths, ':')
 end
 
+# Use the original LeanExport declarations and recursive walk from this exact
+# toolchain. Only the expression index and its hottest record are specialized.
+function compileexport(dir, root, lean)
+    path = joinpath("LeanExport", "Basic.lean")
+    source = read(joinpath(root, "src", "lean", path), String)
+    hook = "getIdx e \"ie\" (·.visitedExprs) ({ · with visitedExprs := · }) do"
+    if count(hook, source) != 1 || count("\nmutual\n", source) != 1
+        error("unexpected LeanExport source for the pinned toolchain")
+    end
+    helper = read(joinpath(BRIDGE_DIR, "ExprIndex.lean"), String)
+    source = replace(source, "\nmutual\n" => "\n$helper\nmutual\n", hook => "indexExpr e dumpExprAux do")
+    mkpath(joinpath(dir, "LeanExport"))
+    write(joinpath(dir, path), source)
+    code = joinpath(dir, "Basic.c")
+    cmd = Cmd(`$lean -c $code $path`; dir)
+    run(addenv(cmd, "LEAN_PATH" => nothing, "LEAN_SYSROOT" => root))
+    return code
+end
+
 function compiletool(dir, root, name, output, flags)
     lean = joinpath(root, "bin", "lean")
     lib = joinpath(root, "lib", "lean")
@@ -31,8 +50,9 @@ function compiletool(dir, root, name, output, flags)
     code = joinpath(dir, "$name.c")
     cmd = Cmd(`$lean -c $code $name.lean`; dir = BRIDGE_DIR)
     run(addenv(cmd, "LEAN_PATH" => nothing, "LEAN_SYSROOT" => root))
+    extra = name == "CheckBuild" ? [compileexport(dir, root, lean)] : String[]
     binary = joinpath(dir, output)
-    run(`cc -O2 -fPIC -fno-strict-aliasing -I$inc -o $binary $code -L$lib
+    run(`cc -O2 -fPIC -fno-strict-aliasing -I$inc -o $binary $code $extra -L$lib
         $flags -lleanshared -Wl,-rpath,$lib -Wl,-z,defs`)
     return binary
 end
@@ -65,7 +85,9 @@ end
 function checkbuildcmd(project::Project, names, manifest)
     foreach(nameparts, names)
     root = checktoolchain(realpath(readchomp(Cmd(`lean --print-prefix`; dir = project.dir))))
-    driver = cachedtool(root, "CheckBuild", "check-build", ["-lLake_shared", "-lLeanExport"])
+    index = joinpath(BRIDGE_DIR, "expr_index.c")
+    inputs = read(index, String) * read(joinpath(BRIDGE_DIR, "ExprIndex.lean"), String)
+    driver = cachedtool(root, "CheckBuild", "check-build", [index, "-lLake_shared"], inputs)
     return Cmd(`$driver $manifest $root $names`; dir = project.dir)
 end
 
