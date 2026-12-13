@@ -1242,6 +1242,8 @@ function addnode!(e, tag, a, b = 0)
     K.addnode!(e, length(e.nodes), K.Node(tag, a, b))
     return Int32(length(e.nodes))
 end
+include("nat_recursion.jl")
+
 @testset "shared partial applications keep the suffix in source order" begin
     e = K.ExportEnv()
     head = addnode!(e, K.Bound, 0)

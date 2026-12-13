@@ -229,8 +229,8 @@ end
 # Capacity, in slots, of every sized table in a `ValueTables`.
 const DURABLE_SIZES = (
     evals = 1 << 17,
-    heads = 1 << 18,
-    agrees = 1 << 20,
+    heads = 1 << 20,
+    agrees = 1 << 22,
     closures = 1 << 18,
     envs = 1 << 16,
     trims = 1 << 16,
@@ -242,11 +242,11 @@ const DURABLE_SIZES = (
     rules = 1 << 10,
     verdicts = 1 << 14,
     failures = 1 << 10,
-    insts = 1 << 20,
+    insts = 1 << 22,
     locals = 1 << 10,
     checked = 1 << 15,
     inferred = 1 << 15,
-    inferagrees = 1 << 20,
+    inferagrees = 1 << 22,
 )
 # Scratch tables are cleared after every inductive or quotient group.
 const SCRATCH_SIZES = (

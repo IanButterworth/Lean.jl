@@ -271,6 +271,7 @@ end
 # subtraction, remainder or halving) and consumes one unit. Fuel zero is
 # unreachable. The trailing proof is fresh and has no symbolic interpretation.
 function auditstep(t, k, x, y)
+    empty!(t.facts)
     e = t.a.e
     next = auditcase(t, applyval(e, t.frame, s(t.a, k)), 0)
     fn = projected(t) ? mkproj(e, t.projection, Int32(0), next) : next

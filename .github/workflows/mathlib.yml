@@ -11,18 +11,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [reuse64, reuse80, fusion64, window64]
+        variant: [base80, inline80, wide80, inline92]
     steps:
       - uses: actions/checkout@v4
       - name: Configure the experiment
         run: |
-          n=64
           case ${{ matrix.variant }} in
-            reuse80) n=80 ;;
-            fusion64) git apply bench/fusion.patch ;;
-            window64) sed -i 's/ = 1 << 20,/ = 1 << 22,/g;s/heads = 1 << 18/heads = 1 << 20/' src/environment.jl ;;
+            base80) ;;
+            *) git apply bench/inline.patch ;;
           esac
-          sed -i "s/VALUE_RETENTION = 16_000_000/VALUE_RETENTION = ${n}_000_000/" src/declarations.jl
+          case ${{ matrix.variant }} in
+            inline92) sed -i 's/VALUE_RETENTION = 80_000_000/VALUE_RETENTION = 92_000_000/' src/declarations.jl ;;
+            wide80) sed -i 's/ = 1 << 22,/ = 1 << 23,/g' src/environment.jl ;;
+          esac
       - name: Restore the pinned export
         id: export
         uses: actions/cache/restore@v4

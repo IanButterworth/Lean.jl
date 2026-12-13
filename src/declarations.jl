@@ -8,7 +8,7 @@ const DECLARATION_FUEL = 400_000_000
 const ALPHA_ADAPTIVE_STEPS = 2_000_000
 const ALPHA_PROBE_FUEL = ALPHA_ADAPTIVE_STEPS - 100_000
 # Cached semantic objects retained before the caches are emptied.
-const VALUE_RETENTION = 16_000_000
+const VALUE_RETENTION = 80_000_000
 
 # Intern a list of parameters, copying it when it is new.
 function enterparams!(e::ExportEnv, params::Vector{Int32})
