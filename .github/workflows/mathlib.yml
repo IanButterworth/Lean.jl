@@ -76,42 +76,56 @@ jobs:
           scripts/pgo.sh
           echo "Checking with nano-lean"
           measure "$PWD/target/release/nl-fast" "$GITHUB_WORKSPACE/Mathlib.ndjson" -j 1 --no-cache
-  reachability:
+  translated:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
+      - name: Restore the pinned export
+        id: export
+        uses: actions/cache/restore@v4
         with:
-          persist-credentials: false
+          path: Mathlib.ndjson
+          key: mathlib-f749dfd084fc0727d107c7aaded7d492cebfc0b517cfaa7337d8a7578a6c0dec
+      - name: Build the Arena input
+        if: steps.export.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          df -h .
+          sudo apt-get update -qq
+          sudo apt-get install -y elan
+          git clone --depth=1 --branch v4.36.0 https://github.com/leanprover-community/mathlib4.git "$RUNNER_TEMP/mathlib"
+          cd "$RUNNER_TEMP/mathlib"
+          test "$(git rev-parse HEAD)" = fc4f59e577feb1a4956671bc04ac18aaaf8cd842
+          lake exe cache get
+          df -h .
+          lake env leanexport Mathlib > "$GITHUB_WORKSPACE/Mathlib.ndjson"
+      - name: Verify SHA-256
+        run: echo 'f749dfd084fc0727d107c7aaded7d492cebfc0b517cfaa7337d8a7578a6c0dec  Mathlib.ndjson' | sha256sum -c -
       - uses: julia-actions/setup-julia@v2
         with:
           version: '1.14.0-beta2'
-      - uses: actions/cache@v4
-        id: reach
-        with:
-          path: reachability.ndjson
-          key: reachability-31d06d90f2cd6037bb03f98c771304b0530132be514ea1c63b31f3c975fda065
-      - uses: actions/checkout@v4
-        if: steps.reach.outputs.cache-hit != 'true'
-        with:
-          repository: leanprover/lean-kernel-arena
-          ref: 4347c1c6418df1bb74ca9a133b324e047eb6c9c6
-          path: arena-source
-          persist-credentials: false
-      - name: Build the pinned Reachability export
-        if: steps.reach.outputs.cache-hit != 'true'
+      - name: Precompile with the same instruction set on both runners
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y elan
-          python3 -m venv "$RUNNER_TEMP/venv"
-          py="$RUNNER_TEMP/venv/bin/python"
-          "$py" -m pip install -q jinja2 jsonschema markdown pyyaml
-          elan toolchain install leanprover/lean4:v4.34.1
-          "$py" arena-source/lka.py build-test reachability
-          cp arena-source/_build/tests/reachability.ndjson .
-      - name: Verify the export and check all declarations
+          export JULIA_CPU_TARGET=haswell
+          echo "JULIA_CPU_TARGET=$JULIA_CPU_TARGET" >> "$GITHUB_ENV"
+          julia -Chaswell -O3 --min-optlevel=3 --inline=yes --startup-file=no --threads=1 --project=. -e 'using Lean'
+      - name: Measure translated instruction counts without relying on PMU access
+        shell: bash
         run: |
-          echo "31d06d90f2cd6037bb03f98c771304b0530132be514ea1c63b31f3c975fda065  reachability.ndjson" | sha256sum -c -
-          opts=(-O3 --min-optlevel=3 --inline=yes --startup-file=no --threads=1 --project=.)
-          julia "${opts[@]}" -e 'using Lean'
-          /usr/bin/time -v timeout 220 julia "${opts[@]}" -e 'using Lean; @show Lean.check("reachability.ndjson")'
+          set -euo pipefail
+          D="$RUNNER_TEMP/dr"
+          mkdir -p "$D"
+          curl -fLsS --retry 3 https://github.com/DynamoRIO/dynamorio/releases/download/release_11.3.0-1/DynamoRIO-Linux-11.3.0.tar.gz |
+            tar xz -C "$D" --strip-components=1
+          export LD_LIBRARY_PATH="$D/ext/lib64/release:$D/lib64/release"
+          gcc -shared -fPIC -O2 -DX86_64 -DLINUX -I"$D/include" -I"$D/ext/include" -L"$D/lib64/release" \
+            -L"$D/ext/lib64/release" -Wl,-rpath,"$D/ext/lib64/release" -o "$D/count.so" bench/count.c \
+            -ldrx -ldrreg -ldrmgr -ldynamorio
+          cpu=$(awk '/Cpus_allowed_list/ {print $2}' /proc/self/status | cut -d, -f1 | cut -d- -f1)
+          taskset -c "$cpu" "$D/bin64/drrun" -root "$D" -c "$D/count.so" -- "$(command -v julia)" \
+            -Chaswell --compiled-modules=strict -O3 --min-optlevel=3 --inline=yes --startup-file=no --threads=1 --project=. bin/check.jl Mathlib.ndjson \
+            2>blocks.log || { head -50 blocks.log; exit 1; }
+          grep ^Total blocks.log
+          python3 bench/blocks.py blocks.log
