@@ -45,7 +45,7 @@ end
         push!(e.substs, Subst(params, levels))
     end
     if memoput!(e.substitutions, key, h, UInt64(id))
-        grow!(e.substitutions)
+        growfield!(e, Val(:substitutions))
     end
     return id
 end
@@ -77,7 +77,7 @@ function instantiate(e::ExportEnv, levels::Int32, sub::Int32)::Int32
     end
     r = instantiatelist(e, levels, sub)
     if memoput!(e.levelinsts, key, h, r % UInt32)
-        grow!(e.levelinsts)
+        growfield!(e, Val(:levelinsts))
     end
     return r
 end
@@ -850,8 +850,7 @@ function addspine!(e::ExportEnv, slot::Int, key::UInt32, v::Value)::Value
 end
 @noinline function growspines!(e::ExportEnv)
     t = e.tables.spines
-    old = t.slots
-    t.slots = zeromemory(UInt64, grownsize(length(old)))
+    old, t.slots = regrown(t.space, e.rehash, t.slots, grownsize(length(t.slots)))
     mask = t.mask = length(t.slots) - 1
     for s in old
         if iszero(s)

@@ -379,7 +379,7 @@ function nonproofhead(e::ExportEnv, name::Int32, count::Int)::Bool
         return false
     end
     if memoput!(e.typeformers, key, h, UInt64(1))
-        grow!(e.typeformers)
+        growfield!(e, Val(:typeformers))
     end
     return true
 end
@@ -642,7 +642,7 @@ function rememberirrelevant!(e::ExportEnv, name::Int32, count::Int, key::UInt64,
     end
     mask = computeirrelevant(e, name, d, count)
     if memoput!(e.irrelevant, key, h, mask << 1 | UInt64(1))
-        grow!(e.irrelevant)
+        growfield!(e, Val(:irrelevant))
     end
     return mask
 end

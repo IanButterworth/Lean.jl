@@ -31,9 +31,10 @@ mutable struct Memo{S <: Union{Entry, ScopeSlot}}
     count::Int
     # The capacity a table starts with and returns to when recycled.
     base::Int
+    const space::Space
 end
 function Memo{S}(n::Int) where {S}
-    return Memo{S}(zeromemory(S, n), 0, n)
+    return Memo{S}(zeromemory(S, n), 0, n, Space())
 end
 function Memo(n::Int = 1024)
     return Memo{Entry}(n)
@@ -61,7 +62,7 @@ function recycle!(m::Memo{S}) where {S}
     if !(n < length(m.entries))
         return clear!(m)
     end
-    m.entries = zeromemory(S, n)
+    m.entries = vacated(m.space, m.entries, n)
     m.count = 0
     return nothing
 end
@@ -152,9 +153,9 @@ function memoput!(m::Memo{S}, key, h::UInt64, v)::Bool where {S}
         i = (i & mask) + 1
     end
 end
-function grow!(m::Memo{S}) where {S}
-    old = m.entries
-    entries = zeromemory(S, grownsize(length(old)))
+# Rehash into a table of the next size; `scratch` may stage the old entries.
+function grow!(m::Memo{S}, scratch::Space) where {S}
+    old, entries = regrown(m.space, scratch, m.entries, grownsize(length(m.entries)))
     mask = length(entries) - 1
     for x in old
         if iszero(x.val)
@@ -181,9 +182,10 @@ mutable struct PairMemo
     slots::Memory{PairSlot}
     epoch::UInt32
     count::Int
+    const space::Space
 end
 function PairMemo(n::Int)
-    return PairMemo(zeromemory(PairSlot, n), UInt32(1), 0)
+    return PairMemo(zeromemory(PairSlot, n), UInt32(1), 0, Space())
 end
 function Base.length(m::PairMemo)
     return m.count
@@ -219,9 +221,8 @@ function pairinsert!(m::PairMemo, key::UInt64, slot::Int, val::UInt32)::Bool
     m.count += 1
     return 2m.count > length(m.slots)
 end
-function grow!(m::PairMemo)
-    old = m.slots
-    m.slots = zeromemory(PairSlot, grownsize(length(old)))
+function grow!(m::PairMemo, scratch::Space)
+    old, m.slots = regrown(m.space, scratch, m.slots, grownsize(length(m.slots)))
     mask = length(m.slots) - 1
     for x in old
         if !(x.epoch == m.epoch)
@@ -242,7 +243,9 @@ end
 function table(e, ::Val{F}) where {F}
     return getfield(e.tables, F)
 end
-@noinline growtable!(e, t::Val) = grow!(table(e, t))
+@noinline growtable!(e, t::Val) = grow!(table(e, t), e.rehash)
+# Grow the checker's own memo named by `t`.
+@noinline growfield!(e, ::Val{F}) where {F} = grow!(getfield(e, F), e.rehash)
 getvalue(e, t::Val, k::Union{Key, UInt64}, h::UInt64)::Value = Value(memoget(table(e, t), k, h) % Int32)
 function putvalue!(e, t::Val, k::Key, h::UInt64, v::Value)::Value
     if memoput!(table(e, t), k, h, word(v) % UInt32)
@@ -297,9 +300,10 @@ mutable struct SpineTable
     mask::Int
     count::Int
     base::Int
+    const space::Space
 end
 function SpineTable(n::Int = 1 << 14)
-    return SpineTable(zeromemory(UInt64, n), n - 1, 0, n)
+    return SpineTable(zeromemory(UInt64, n), n - 1, 0, n, Space())
 end
 function clear!(t::SpineTable)
     if t.count == 0
@@ -314,7 +318,7 @@ function recycle!(t::SpineTable)
     if !(n < length(t.slots))
         return clear!(t)
     end
-    t.slots = zeromemory(UInt64, n)
+    t.slots = vacated(t.space, t.slots, n)
     t.mask = n - 1
     t.count = 0
     return nothing

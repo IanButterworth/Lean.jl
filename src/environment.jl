@@ -532,6 +532,8 @@ Base.@kwdef mutable struct ExportEnv
     # Inductive and quotient groups own their values and never publish handles.
     const scratch::ValueTables = scratchtables()
     const scratchstore::Store = Store(1 << 12)
+    # Staging area for rehashing large tables in place.
+    const rehash::Space = Space()
     # Checking state.
     const stack::Stack{Value} = Stack{Value}()
     const exprstack::Stack{Int32} = Stack{Int32}()

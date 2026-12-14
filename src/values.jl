@@ -109,6 +109,8 @@ const DEEP_LOOKUP_SLOTS = 1024
 # Value records with memo columns, the spine argument pool and environment
 # nodes. A memo column holds zero until its result is known. A delayed value
 # keeps its forced value in `cores`; constants use it for the encoded delta height.
+# The store arrays that grow, each in its own reserved space.
+const STORE_SPACES = (:recs, :whnfs, :cores, :unfoldeds, :tys, :args, :envs)
 mutable struct Store
     recs::Memory{Rec}
     whnfs::Memory{Value}
@@ -125,6 +127,8 @@ mutable struct Store
     lookups::Memory{DeepLookup}
     lookup_epoch::UInt32
     bignats::Vector{BigInt}
+    # Reserved storage for each growing array, by field name.
+    const spaces::NamedTuple{STORE_SPACES, NTuple{7, Space}}
 end
 function Store(n::Int = 1 << 16)
     st = Store(
@@ -142,6 +146,7 @@ function Store(n::Int = 1 << 16)
         fill!(Memory{DeepLookup}(undef, DEEP_LOOKUP_SLOTS), EMPTY_LOOKUP),
         UInt32(1),
         BigInt[],
+        NamedTuple{STORE_SPACES}(ntuple(_ -> Space(), Val(7))),
     )
     return addsentinels!(st)
 end
@@ -208,21 +213,17 @@ function newvalue!(e, r::Rec)::Value
 end
 @noinline function growvalues!(e, n::Int)
     st = e.store
-    m = max(n, grownsize(length(st.recs)))
-    st.recs = regrow(st.recs, m, st.count)
-    st.whnfs, st.cores = regrowzero(st.whnfs, m), regrowzero(st.cores, m)
-    st.unfoldeds, st.tys = regrowzero(st.unfoldeds, m), regrowzero(st.tys, m)
+    spaces = st.spaces
+    m = max(n, nextcapacity(spaces.recs, length(st.recs)))
+    st.recs = lengthened(spaces.recs, st.recs, m, st.count)
+    st.whnfs, st.cores = extend(spaces.whnfs, st.whnfs, m), extend(spaces.cores, st.cores, m)
+    st.unfoldeds, st.tys = extend(spaces.unfoldeds, st.unfoldeds, m), extend(spaces.tys, st.tys, m)
     return nothing
 end
 function regrow(old::Memory{T}, m::Int, used::Integer) where {T}
     new = Memory{T}(undef, m)
     copyto!(new, 1, old, 1, Int(used))
     return new
-end
-function regrowzero(old::Memory{Value}, m::Int)::Memory{Value}
-    n = length(old)
-    new = regrow(old, m, n)
-    return zerofill!(new, n)
 end
 
 # Accessors. Callers pass handles of the kind the field belongs to.
@@ -341,7 +342,7 @@ function newenv!(e, r::EnvRec)::Env
 end
 @noinline function growenvs!(e, n::Int)
     st = e.store
-    st.envs = regrow(st.envs, max(n, grownsize(length(st.envs))), st.nenvs)
+    st.envs = lengthened(st.spaces.envs, st.envs, max(n, nextcapacity(st.spaces.envs, length(st.envs))), st.nenvs)
     return nothing
 end
 function inenv(i::Union{Int32, Int64, UInt32, UInt64}, n::Int32)
@@ -404,7 +405,7 @@ function pushargs!(e, n::Int)::Int
 end
 @noinline function growargs!(e, n::Int)
     st = e.store
-    st.args = regrow(st.args, max(n, grownsize(length(st.args))), st.nargs)
+    st.args = lengthened(st.spaces.args, st.args, max(n, nextcapacity(st.spaces.args, length(st.args))), st.nargs)
     return nothing
 end
 
