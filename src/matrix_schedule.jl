@@ -1,12 +1,12 @@
 # Names become visible at their original record. They become usable by the
 # evaluator only after the corresponding wave has been checked and installed.
 Base.@kwdef mutable struct MatrixStream
-    const pending::Dict{Int32, Int} = Dict{Int32, Int}()
-    const jobs::Vector{MatrixDecl} = MatrixDecl[]
-    const visible::BitSet = BitSet()
-    const ranks::Vector{Int} = Int[]
-    const heights::Vector{Int} = Int[]
-    const touched::Vector{Int32} = Int32[]
+    pending::Dict{Int32, Int} = Dict{Int32, Int}()
+    jobs::Vector{MatrixDecl} = MatrixDecl[]
+    visible::BitSet = BitSet()
+    ranks::Vector{Int} = Int[]
+    heights::Vector{Int32} = Int32[]
+    touched::Vector{Int32} = Int32[]
     const waves::Vector{Vector{MatrixDecl}} = Vector{MatrixDecl}[]
     const cache::ClosedColumns = ClosedColumns()
     const results::Vector{MatrixResult} = MatrixResult[]
@@ -127,17 +127,36 @@ function grouppremises!(s, e, data)
     return s.strings ? drainmatrix!(s, e) : checkslice!(s, e)
 end
 
-function drainmatrix!(s, e)
+function planpending!(s, e)
     prepareheights!(s, e)
     for d in s.jobs
         producerheight!(s, e, d.name)
     end
+    return nothing
+end
+
+function drainmatrix!(s, e)
+    planpending!(s, e)
     checkslice!(s, e)
     empty!(s.jobs)
     empty!(s.ranks)
     return nothing
 end
-finishpending!(s::MatrixStream, e) = drainmatrix!(s, e)
+# At EOF each pending declaration is owned by its wave. There is no next
+# input record that could consult the importer or the dependency workspace.
+function finishpending!(s::MatrixStream, e)
+    planpending!(s, e)
+    s.heights = Int32[]
+    s.touched = Int32[]
+    s.jobs = MatrixDecl[]
+    s.ranks = Int[]
+    s.pending = Dict{Int32, Int}()
+    s.visible = BitSet()
+    if length(e.nodes) >= 1 << 20
+        GC.gc()
+    end
+    return checkslice!(s, e)
+end
 
 # Registration can affect implicit computation and makes demands of its own
 # on the current environment. Keep the original boundary for those effects.

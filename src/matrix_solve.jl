@@ -230,7 +230,12 @@ function remembercolumns!(cache::ClosedColumns, e, decls, plan, table)
     return count
 end
 
+# All tile roots have been checked before another tile can use this store.
+# A reset invalidates every previous seed via the store's lookup epoch.
 function solveblock!(e, decls, cache)
+    if retained(e) > 1 << 18
+        resetvalues!(e)
+    end
     startdeclaration!(e)
     state = MatrixState(decls)
     plan = ruleplan(e, decls, cache)

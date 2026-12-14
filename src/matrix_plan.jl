@@ -77,7 +77,8 @@ struct ClosedColumns
     cells::Vector{ClosedColumn}
     mask::Int
 end
-ClosedColumns() = ClosedColumns(ClosedColumn[], typemax(Int))
+# Evict by slot on primary workers as well. Matching still checks the full key.
+ClosedColumns() = ClosedColumns(ClosedColumn[], (1 << 20) - 1)
 # A secondary lane is short-lived and may first see a very large syntax ID.
 # Collisions can evict a seed, never alias two expressions.
 function lanecolumns()

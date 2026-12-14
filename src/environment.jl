@@ -26,6 +26,30 @@ struct ExprFacts
     support::Int32
     leveldependent::Bool
 end
+# Many syntax nodes have exactly the same support, dependency flag and mask.
+# Only the parser adds entries. Workers see a read-only table during each slice.
+struct FactTable
+    ids::Vector{Int32}
+    data::Vector{ExprFacts}
+    index::Dict{ExprFacts, Int32}
+end
+FactTable() = FactTable(Int32[], ExprFacts[], Dict{ExprFacts, Int32}())
+Base.length(f::FactTable) = length(f.ids)
+Base.getindex(f::FactTable, i::Integer) = f.data[f.ids[i]]
+function Base.sizehint!(f::FactTable, n::Integer)
+    sizehint!(f.ids, n)
+    return f
+end
+function Base.push!(f::FactTable, value::ExprFacts)
+    id = get(f.index, value, Int32(0))
+    if iszero(id)
+        push!(f.data, value)
+        id = f.index[value] = Int32(length(f.data))
+    end
+    push!(f.ids, id)
+    return f
+end
+
 # Node flags: closed, depends on universe parameters, reads de Bruijn index 0.
 const CLOSED = 0x01
 const LEVELDEP = 0x02
@@ -480,7 +504,7 @@ Base.@kwdef mutable struct ExportEnv
     const nameids::ExportIDs = ExportIDs()
     const levelids::ExportIDs = ExportIDs()
     const termids::ExportIDs = ExportIDs()
-    const facts::Vector{ExprFacts} = ExprFacts[]
+    const facts::FactTable = FactTable()
     const nodes::Vector{Node} = Node[]
     const alphacache::AlphaCache = AlphaCache()
     # Syntax-only dependency windows; independent of semantic store epochs.
