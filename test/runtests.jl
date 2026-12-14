@@ -2333,3 +2333,5 @@ end
         @test expensiveverdict(legacyitecase(:counterfeit, decided, proves), ITE_LEGACY_THEOREMS) == 1
     end
 end
+
+include("matrix.jl")

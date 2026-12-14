@@ -51,6 +51,9 @@ include("numerals.jl")
 include("fuel_recursion.jl")
 include("primitive_signatures.jl")
 include("check.jl")
+include("matrix_plan.jl")
+include("matrix_solve.jl")
+include("matrix_stream.jl")
 include("workload.jl")
 
 end # module Lean

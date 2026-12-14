@@ -247,9 +247,14 @@ function located(err, line::Int)
     return err
 end
 
+# Buffered checkers may need to report a verdict after the parser advances.
+recordline!(::Any, ::Any) = nothing
+finishpending!(::Any, ::Any) = nothing
+
 # Records the compact matchers decline, decoded generically from a copy.
 @noinline function slowrecord!(f::F, e::ExportEnv, buf::Vector{UInt8}, p::Int, line::Int)::Int where {F}
     stop = findnewline(buf, p)
+    recordline!(f, line)
     try
         if !GC.@preserve(buf, fastdeclaration!(f, e, pointer(buf), p))
             text = GC.@preserve buf unsafe_string(pointer(buf, p), stop - p)
@@ -391,6 +396,7 @@ function readexport(f::F, io::IO) where {F}
     readheader!(io)
     reserveexpressions!(e, size, io)
     importblocks!(f, e, io, 1)
+    finishpending!(f, e)
     if !(isempty(e.deferred))
         decline(e.deferred)
     end

@@ -61,3 +61,9 @@ instruction target.
 Lean.jl `f31df18158` checked the complete 4.95 GB JuliaLean `julia-base` export
 (Lean 4.34.1) in 47 min 59 s on one thread. Revision `a1d516be5e` passed seven
 reduced JuliaLean exports; it has not been tested on the full JuliaLean export.
+
+## Experimental matrix inference
+
+`Lean.matrixcheck(path)` checks the same NDJSON using sparse premise
+matrices and reports pipeline statistics. See [the implementation notes
+and benchmarks](MATRIX.md) for the execution model and limits.
