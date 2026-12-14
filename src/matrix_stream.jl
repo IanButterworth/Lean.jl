@@ -34,7 +34,9 @@ function commitbatch!(s, e, wave)
         catch err
             matrixerror(err, d.line)
         end
-        delete!(s.pending, d.name)
+        if d.name <= length(s.pending.slots)
+            s.pending.slots[d.name] = nothing
+        end
     end
     return nothing
 end
@@ -48,16 +50,16 @@ end
 
 # A lane starts with its own tile and claims subsequent tiles as it
 # finishes. Each result has one writer, independent of task migration.
-struct MatrixQueue
+struct MatrixQueue{R}
     jobs::Vector{MatrixDecl}
     tile::Int
     next::Threads.Atomic{Int}
-    results::Vector{MatrixResult}
+    results::Vector{R}
 end
-function MatrixQueue(wave, lanes)
+function MatrixQueue(wave, lanes, results)
     tile = min(4 * MATRIX_GRAIN, cld(length(wave), lanes))
     n = cld(length(wave), tile)
-    return MatrixQueue(wave, tile, Threads.Atomic{Int}(lanes + 1), Vector{MatrixResult}(undef, n))
+    return MatrixQueue(wave, tile, Threads.Atomic{Int}(lanes + 1), similar(results, n))
 end
 
 function processlane!(queue, e, cache, i)
@@ -76,7 +78,7 @@ end
 
 # All tasks join before publishing a wave or propagating any failure.
 function runwave!(s, workers, caches, wave, lanes)
-    queue = MatrixQueue(wave, lanes)
+    queue = MatrixQueue(wave, lanes, s.results)
     tasks = Task[]
     @sync for i in 1:lanes
         task = Threads.@spawn onlargestack(() -> processlane!(queue, workers[i], caches[i], i))
@@ -108,7 +110,7 @@ function checkslice!(s, e)
     end
     count = matrixlanes(maximum(length, s.waves))
     workers = [i == 1 ? e : matrixworker(e) for i in 1:count]
-    caches = [i == 1 ? s.cache : lanecolumns() for i in 1:count]
+    caches = [i == 1 ? s.cache : lanecache(s.cache) for i in 1:count]
     s.lanes = max(s.lanes, count)
     for wave in s.waves
         checkwave!(s, workers, caches, wave)
@@ -134,15 +136,20 @@ function matrixsummary(s)
         groups = s.groups, barriers = s.special, batches, lanes = s.lanes,
         peak = maximum(s.sizes; init = 0), parallel = s.parallel,
         mean = iszero(batches) ? 0.0 : sum(s.sizes) / batches,
-        judgments = sum(r -> r.judgments, s.results; init = 0),
-        substitutions = sum(r -> r.substitutions, s.results; init = 0),
-        height = maximum(r -> r.layers, s.results; init = 0),
-        width = maximum(r -> r.width, s.results; init = 0),
+        blocksummary(s.results)...,
     )
 end
 
-function matrixstream(io)
-    stream = MatrixStream()
+function blocksummary(results::Vector{MatrixResult})
+    return (;
+        judgments = sum(r -> r.judgments, results; init = 0),
+        substitutions = sum(r -> r.substitutions, results; init = 0),
+        height = maximum(r -> r.layers, results; init = 0),
+        width = maximum(r -> r.width, results; init = 0),
+    )
+end
+
+function matrixstream(io, stream)
     try
         readexport(stream, io)
     catch err
@@ -164,8 +171,17 @@ A supplied stream is left open. This experimental API uses the default
 Julia thread pool and does not change the behavior of `Lean.check`.
 """
 function matrixcheck(io::IO)
-    return onlargestack(() -> matrixstream(io))
+    return onlargestack(() -> matrixstream(io, MatrixStream()))
 end
 function matrixcheck(path::AbstractString)
     return open(matrixcheck, path)
+end
+
+# Diagnostic form with every non-seed inference row materialized for cost analysis.
+function matrixtrace(io::IO)
+    stream = MatrixStream(; cache = ClosedColumns(), results = MatrixResult[])
+    return onlargestack(() -> matrixstream(io, stream))
+end
+function matrixtrace(path::AbstractString)
+    return open(matrixtrace, path)
 end

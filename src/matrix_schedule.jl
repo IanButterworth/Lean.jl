@@ -1,15 +1,15 @@
 # Names become visible at their original record. They become usable by the
 # evaluator only after the corresponding wave has been checked and installed.
-Base.@kwdef mutable struct MatrixStream
-    pending::Dict{Int32, Int} = Dict{Int32, Int}()
+Base.@kwdef mutable struct MatrixStream{C, R}
+    pending::NameTable{Int} = NameTable{Int}()
     jobs::Vector{MatrixDecl} = MatrixDecl[]
     visible::BitSet = BitSet()
     ranks::Vector{Int} = Int[]
     heights::Vector{Int32} = Int32[]
     touched::Vector{Int32} = Int32[]
     const waves::Vector{Vector{MatrixDecl}} = Vector{MatrixDecl}[]
-    const cache::ClosedColumns = ClosedColumns()
-    const results::Vector{MatrixResult} = MatrixResult[]
+    const cache::C = RootTile()
+    const results::Vector{R} = RootResult[]
     const sizes::Vector{Int} = Int[]
     strings::Bool = false
     line::Int = 0
@@ -20,6 +20,22 @@ Base.@kwdef mutable struct MatrixStream
 end
 function recordline!(stream::MatrixStream, line)
     return stream.line = line
+end
+
+# Fixed-width syntax incidence rows avoid a variable-length tuple at
+# every visit. Zero denotes an absent premise, never a node index.
+@inline function syntaxcolumns(n)
+    z = Int32(0)
+    if n.tag == App || n.tag == Lam || n.tag == Pi
+        return (n.a, n.b, z)
+    elseif n.tag == LetTerm
+        return (n.a, n.b, n.c)
+    elseif n.tag == Proj
+        return (n.c, z, z)
+    elseif n.tag == Annot
+        return (n.a, z, z)
+    end
+    return (z, z, z)
 end
 
 # Check visibility at first use, never at the end of input. Every reachable
@@ -38,7 +54,7 @@ function visibleterm!(s, e, id)::Nothing
     elseif n.tag == StrLit && isempty(e.stringops)
         checkstringdeps!(s, e)
     end
-    for (child, _) in alpha_children(n)
+    for child in syntaxcolumns(n)
         visibleterm!(s, e, child)
     end
     push!(s.visible, id)
@@ -66,7 +82,7 @@ function termheight!(s, e, id)::Int
     n = e.nodes[id]
     s.strings |= (n.tag == StrLit && isempty(e.stringops))
     h = n.tag == ConstTerm ? producerheight!(s, e, n.a) : 0
-    for (child, _) in alpha_children(n)
+    for child in syntaxcolumns(n)
         h = max(h, termheight!(s, e, child))
     end
     if h > 0
@@ -150,7 +166,7 @@ function finishpending!(s::MatrixStream, e)
     s.touched = Int32[]
     s.jobs = MatrixDecl[]
     s.ranks = Int[]
-    s.pending = Dict{Int32, Int}()
+    s.pending = NameTable{Int}()
     s.visible = BitSet()
     if length(e.nodes) >= 1 << 20
         GC.gc()

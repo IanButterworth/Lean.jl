@@ -20,32 +20,42 @@ alternates order, and reports median wall times including parsing. Startup,
 initial compilation and the GC requested before each timed call are excluded.
 Use the separate Arena benchmark for retired instruction counts.
 
-## From the export to a finite operator
+## Fused verification
 
-1. **Schedule declarations.** Check name visibility in input order, then
-   reorder verification by dependency height. Freeze syntax and checked
-   declarations during each wave. See the scheduling rules below.
-2. **Build concrete judgments.** Intern a syntax ID, a lexical context row
-   and the universe parameter list. Closed syntax ignores the context,
-   and level-independent syntax ignores the parameter list. A context
-   extension checks the domain and any let value before exposing its local.
-   A lambda body is checked under a generic local. A beta redex never
-   licenses checking the body only at the actual argument.
-3. **Stratify.** Slot 1 supplies the empty context and the null premise.
-   The context, left premise and right premise are three one-hot incidence
-   matrices \(P_\Gamma,P_1,P_2\), each with conclusions on rows. For each
-   non-seed row, the max-plus recurrence is
-   \(h_i=1+\max(h_{p_\Gamma(i)},h_{p_1(i)},h_{p_2(i)})\).
-   Rows of equal height form a layer. Reusable closed judgments have
-   height zero. Their parameter list and store epoch must match.
-4. **Run a layer.** The stages below run in order. Each stage sees a
-   complete input from the preceding stage. No row consumes another row
-   of the same layer.
-5. **Validate the roots and commit.** Check the declared sort, the Prop
-   restriction on theorems and the body's type. After every tile succeeds,
-   install the wave before starting the next one. A failure discards the
-   per-stream environment. Multiple errors may be reported in a different
-   order. Each failed root retains its original input line.
+Both APIs use the same declaration waves. `Lean.matrixcheck` operates on
+tiles of declaration roots. `Lean.matrixtrace` is the diagnostic API for
+explicit inference layers and derivation costs. It accepts a path or an IO
+and returns the previous detailed counters. Each API checks the input once.
+
+For a tile of \(n\) declarations let \(u_j\) enumerate the distinct pairs of
+type expression ID and ordered universe parameter list ID. Define the
+\(n\times |u|\) matrix \(P\) by \(P_{ij} = [u_j=(T_i,\ell_i)]\).
+Each row is one-hot. `RootTile.columns` stores the selected column of each
+row, so a product is a gather, with no dense array or numerical rounding.
+
+1. Intern the pairs and run checked sort inference once per distinct key.
+   The bank stores the syntax ID and the resulting universe level ID.
+2. Apply \(P\) to the levels. Require level zero on each theorem row,
+   including when another kind of declaration shares its type.
+3. Apply \(P\) to the type IDs and check every present body against its
+   selected type. Matching lambda and Pi domains can reuse a checked
+   domain. Axioms have no body. Definitional equality and dependent
+   substitution run inside the existing `sortof` and `checkvalue` kernels.
+4. Join workers and install the checked declarations. No pending definition
+   is available to reduction within its own wave.
+
+The fused path avoids constructing a rule table, context map, substitution
+map and tree costs for every internal node of a proof. It still computes
+the max-plus dependency product and the type incidence projections. A single
+proof's internal reductions run sequentially in this path. This is a CPU
+experiment with no formal equivalence proof for either implementation.
+
+The sort owner resumes its remaining step budget and adaptive conversion
+mode for its body. A duplicate uses a fresh declaration budget as on a cache
+hit. Only persistent IDs cross the stage boundary. Recycling temporary
+semantic handles between columns is safe. Invalid inputs with multiple
+errors may report a different first error. Resource limits can also depend
+on memoization and order.
 
 ## Declaration waves
 
@@ -76,7 +86,15 @@ Projections and natural literals require already validated infrastructure.
 This gives the earliest layers within each requested dependency closure.
 It does not optimize over all possible placements of special groups.
 
-## One layer
+## Explicit inference in `Lean.matrixtrace`
+
+A row identifies a syntax ID, a lexical context and the universe parameters.
+Closed terms ignore the context, and level-independent terms ignore the
+parameter list. Context extension checks the domain and any let value
+before exposing a local. Slot 1 supplies the empty context and null premise.
+Each non-seed row has height one plus the maximum height of its premises.
+Rows of the same height form a layer. Once a tile is solved, its declaration
+roots must pass the sort, theorem and body checks before publication.
 
 | Stage | Operation | Code |
 | --- | --- | --- |
@@ -108,20 +126,15 @@ derivations or searches for a minimum over competing rules.
 For a wave of size `n`, the default Julia pool runs up to `ceil(n/16)`
 workers. Each starts with a tile of at most 64 declarations and claims more
 tiles via an atomic cursor. Each tile has exactly one writer. A worker
-reuses its private value store, universe interning and closed judgments
-across a slice. A cached seed must match the term ID, parameter list and
-store epoch, including after a collision in a secondary worker's table.
-Tasks join before publication. A layer of at least 1,024 rows also
-distributes the pure projection and cost product in tiles of 512, including
-inside a single large proof. The mutable semantic operations within a
-worker run sequentially.
+reuses its private value store and universe interning across a slice.
+Workers join before publication. The explicit trace also distributes
+projection and cost products for a layer of at least 1,024 rows in tiles
+of 512. In that API, cached seeds match term, parameter list and store epoch.
 
-The existing evaluator computes weak head normal forms, definitional
-equality, projection types and individual Π instantiations. This preserves
-the direction of conversion checks and avoids taking a transitive closure
-of an algorithmic comparison. There is no scalar recheck of completed
-ordinary declarations. The scheme is a CPU experiment. Neither a GPU
-implementation nor a proof of equivalence to Lean's kernel is included.
+The syntax DAG uses fixed triples for premise selection and dense kernel
+name IDs for producer lookup. Common free-variable masks have a direct
+index into the fact bank. The mask must reconstruct the exact support
+depth. All other triples still use a full key comparison.
 
 | Counter | Meaning |
 | --- | --- |
@@ -129,9 +142,12 @@ implementation nor a proof of equivalence to Lean's kernel is included.
 | `batches`, `lanes` | Number of ordinary waves and maximum number of workers assigned to one wave |
 | `mean`, `peak` | Mean and maximum number of independent ordinary declarations per wave |
 | `parallel` | Ordinary declarations in waves assigned to at least two workers |
-| `judgments` | Fresh syntax judgments across blocks, excluding extension rows and cached seeds |
-| `substitutions` | Sum of the distinct Π and argument pairs within each block |
-| `height`, `width` | Maximum layer count and maximum rows in one layer of a worker block |
+| `sorts`, `reused` (fused) | Distinct type keys summed over tiles and remaining type references |
+| `bodies` (fused) | Number of ordinary bodies checked |
+| `width` (fused) | Maximum declarations in one tile |
+| `judgments` (trace) | Fresh syntax judgments across blocks, excluding extension rows and cached seeds |
+| `substitutions` (trace) | Sum of the distinct Π and argument pairs within each block |
+| `height`, `width` (trace) | Maximum layer count and maximum rows in one layer of a worker block |
 
 Wave widths measure available work. They do not measure simultaneous execution
 or speedup. Judgment counts can vary with tile assignment. Workers can repeat shared subterms

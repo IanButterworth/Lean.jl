@@ -33,14 +33,27 @@ struct FactTable
     data::Vector{ExprFacts}
     index::Dict{ExprFacts, Int32}
 end
-FactTable() = FactTable(Int32[], ExprFacts[], Dict{ExprFacts, Int32}())
+# The low support masks have a direct inverse. Keep both universe flags
+# in adjacent slots. Wider or noncanonical facts still use the exact key.
+const SMALL_FACTS = [
+    ExprFacts(i >> 1, 64 - leading_zeros(UInt64(i >> 1)), isodd(i)) for i in 0:8191
+]
+FactTable() = FactTable(Int32[], copy(SMALL_FACTS), Dict{ExprFacts, Int32}())
 Base.length(f::FactTable) = length(f.ids)
 Base.getindex(f::FactTable, i::Integer) = f.data[f.ids[i]]
 function Base.sizehint!(f::FactTable, n::Integer)
     sizehint!(f.ids, n)
     return f
 end
-function Base.push!(f::FactTable, value::ExprFacts)
+@inline function Base.push!(f::FactTable, value::ExprFacts)
+    if value.mask < length(SMALL_FACTS) ÷ 2 && value.support == 64 - leading_zeros(value.mask)
+        id = Int32(2 * value.mask + value.leveldependent + 1)
+        push!(f.ids, id)
+        return f
+    end
+    return pushwide!(f, value)
+end
+function pushwide!(f::FactTable, value::ExprFacts)
     id = get(f.index, value, Int32(0))
     if iszero(id)
         push!(f.data, value)

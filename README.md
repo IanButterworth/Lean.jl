@@ -64,6 +64,7 @@ reduced JuliaLean exports; it has not been tested on the full JuliaLean export.
 
 ## Experimental matrix inference
 
-`Lean.matrixcheck(path)` checks the same NDJSON using sparse premise
-matrices and reports pipeline statistics. See [the implementation notes
+`Lean.matrixcheck(path)` checks the same NDJSON using max-plus dependency
+waves and sparse projections of checked types. `Lean.matrixtrace(path)`
+also materializes the internal inference layers for cost analysis. See [the implementation notes
 and benchmarks](MATRIX.md) for the execution model and limits.

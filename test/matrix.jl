@@ -269,3 +269,47 @@ end
     def!(x, a, esort!(x, lsucc!(x, 0)), econst!(x, a))
     @test matrixoutcome(exporttext(x)) == referenceoutcome(exporttext(x)) == (1, 0)
 end
+
+# The bank key must include the universe scope. Theorem and body checks
+# remain individual even when the whole tile shares one type column.
+function sharedroots(bad)
+    x = Export()
+    u = name!(x, "u")
+    prop = esort!(x, 0)
+    ty = esort!(x, lsucc!(x, 0))
+    univ = esort!(x, lparam!(x, u))
+    for i in 1:96
+        def!(x, name!(x, "root$i"), ty, (i == 73 && bad == :body) ? ty : prop)
+    end
+    if bad == :theorem
+        thm!(x, name!(x, "wrong"), ty, prop)
+    end
+    axiom!(x, name!(x, "a"), univ; params = [u])
+    axiom!(x, name!(x, "b"), univ; params = bad == :scope ? Int[] : [u])
+    return exporttext(x)
+end
+
+@testset "fused type bank, per-column masks and diagnostics" begin
+    text = sharedroots(:ok)
+    roots = Lean.matrixcheck(IOBuffer(text))
+    trace = Lean.matrixtrace(IOBuffer(text))
+    @test roots.groups == trace.groups == Lean.check(IOBuffer(text)) == 98
+    @test roots.batches == trace.batches == 1
+    @test roots.sorts + roots.reused == roots.groups
+    @test roots.bodies == 96
+    @test roots.reused > 80
+    @test trace.judgments > 0
+    for bad in (:scope, :body, :theorem)
+        text = sharedroots(bad)
+        @test matrixoutcome(text) == referenceoutcome(text) == (1, 0)
+    end
+end
+
+@testset "exact support across the direct mask boundary" begin
+    facts = K.FactTable()
+    for n in (0, 1, 12, 13, 64, 65, 100), dependent in (false, true)
+        value = K.ExprFacts(n == 0 ? 0 : UInt64(1) << (n - 1), n, dependent)
+        push!(facts, value)
+        @test facts[length(facts)] == value
+    end
+end
