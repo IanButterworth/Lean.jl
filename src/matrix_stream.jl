@@ -14,76 +14,12 @@ function matrixworker(e::ExportEnv)
     )
 end
 
-# Errors are collected after the barrier. A failed worker must never leave
-# another one running while the caller resumes parsing or discards the input.
-function tryblock(e, decls)
-    try
-        return solveblock!(e, decls)
-    catch err
-        return err
-    end
-end
-function threadedblocks(e, decls, lanes)
-    workers = [i == 1 ? e : matrixworker(e) for i in 1:lanes]
-    chunks = [decls[i:lanes:end] for i in 1:lanes]
-    tasks = Task[]
-    @sync for i in 1:lanes
-        task = Threads.@spawn onlargestack(() -> tryblock(workers[i], chunks[i]))
-        push!(tasks, task)
-    end
-    results = MatrixResult[]
-    for task in tasks
-        result = fetch(task)
-        if !(result isa MatrixResult)
-            throw(result)
-        end
-        push!(results, result)
-    end
-    return results
-end
-
-Base.@kwdef mutable struct MatrixStream
-    const pending::Vector{MatrixDecl} = MatrixDecl[]
-    const names::Set{Int32} = Set{Int32}()
-    const resolved::BitSet = BitSet()
-    const cache::ClosedColumns = ClosedColumns()
-    const results::Vector{MatrixResult} = MatrixResult[]
-    line::Int = 0
-    groups::Int = 0
-    special::Int = 0
-    batches::Int = 0
-    lanes::Int = 0
-end
-finishpending!(s::MatrixStream, e) = drainmatrix!(s, e)
-function recordline!(stream::MatrixStream, line)
-    return stream.line = line
-end
-
-# Only successful lookups are monotone across batches. String literals
-# have implicit dependencies on earlier primitives, so they force a barrier.
-function resolvedterm!(stream, e, id)::Bool
-    if id == 0 || id in stream.resolved
-        return true
-    end
-    n = e.nodes[id]
-    if n.tag == StrLit || (n.tag == ConstTerm && !haskey(e.declarations, n.a))
-        return false
-    end
-    for (child, _) in alpha_children(n)
-        if !resolvedterm!(stream, e, child)
-            return false
-        end
-    end
-    push!(stream.resolved, id)
-    return true
-end
-
 function publish!(e, d)
     e.paramsid = d.params
     e.params = e.parameterlistsbyid[d.params]
     body = d.kind == "def" ? d.body : Int32(0)
     e.declarations[d.name] = Declaration(d.params, d.ty, body, hintheight(d.data))
-    if d.kind == "def"
+    if d.registers && d.kind == "def"
         e.fuel, e.depth, e.alpha = ALPHA_ADAPTIVE_STEPS, 0, false
         e.itehead = 0
         certifyop!(e, d.name)
@@ -91,71 +27,113 @@ function publish!(e, d)
     return matchprimitive!(e, d.kind, d.data, d.name)
 end
 
-function commitbatch!(stream, e)
-    for d in stream.pending
+function commitbatch!(s, e, wave)
+    for d in wave
         try
             publish!(e, d)
         catch err
             matrixerror(err, d.line)
         end
+        delete!(s.pending, d.name)
     end
-    empty!(stream.pending)
-    empty!(stream.names)
     return nothing
 end
 
-# Amortize the private kernel workspace over several columns per lane.
+# A worker owns a private semantic store for the whole slice. No new input
+# is parsed while workers exist, so all imported universe IDs remain stable.
 const MATRIX_GRAIN = 16
-function drainmatrix!(stream, e)
-    decls = stream.pending
-    if isempty(decls)
-        return
+function matrixlanes(width)
+    return min(Threads.nthreads(:default), cld(width, MATRIX_GRAIN))
+end
+
+# A lane starts with its own tile and claims subsequent tiles as it
+# finishes. Each result has one writer, independent of task migration.
+struct MatrixQueue
+    jobs::Vector{MatrixDecl}
+    tile::Int
+    next::Threads.Atomic{Int}
+    results::Vector{MatrixResult}
+end
+function MatrixQueue(wave, lanes)
+    tile = min(4 * MATRIX_GRAIN, cld(length(wave), lanes))
+    n = cld(length(wave), tile)
+    return MatrixQueue(wave, tile, Threads.Atomic{Int}(lanes + 1), Vector{MatrixResult}(undef, n))
+end
+
+function processlane!(queue, e, cache, i)
+    try
+        while i <= length(queue.results)
+            lo = (i - 1) * queue.tile + 1
+            hi = min(i * queue.tile, length(queue.jobs))
+            queue.results[i] = solveblock!(e, queue.jobs[lo:hi], cache)
+            i = Threads.atomic_add!(queue.next, 1)
+        end
+    catch err
+        return err
     end
-    lanes = min(Threads.nthreads(:default), cld(length(decls), MATRIX_GRAIN))
+    return nothing
+end
+
+# All tasks join before publishing a wave or propagating any failure.
+function runwave!(s, workers, caches, wave, lanes)
+    queue = MatrixQueue(wave, lanes)
+    tasks = Task[]
+    @sync for i in 1:lanes
+        task = Threads.@spawn onlargestack(() -> processlane!(queue, workers[i], caches[i], i))
+        push!(tasks, task)
+    end
+    for task in tasks
+        err = fetch(task)
+        if !isnothing(err)
+            throw(err)
+        end
+    end
+    append!(s.results, queue.results)
+    return nothing
+end
+
+function serialwave!(s, e, wave)
+    tile = 4 * MATRIX_GRAIN
+    for first in 1:tile:length(wave)
+        last = min(first + tile - 1, length(wave))
+        chunk = length(wave) <= tile ? wave : wave[first:last]
+        push!(s.results, solveblock!(e, chunk, s.cache))
+    end
+    return nothing
+end
+
+function checkslice!(s, e)
+    if isempty(s.waves)
+        return finishslice!(s)
+    end
+    count = matrixlanes(maximum(length, s.waves))
+    workers = [i == 1 ? e : matrixworker(e) for i in 1:count]
+    caches = [i == 1 ? s.cache : lanecolumns() for i in 1:count]
+    s.lanes = max(s.lanes, count)
+    for wave in s.waves
+        checkwave!(s, workers, caches, wave)
+    end
+    return finishslice!(s)
+end
+
+function checkwave!(s, workers, caches, wave)
+    push!(s.sizes, length(wave))
+    lanes = matrixlanes(length(wave))
     if lanes == 1
-        push!(stream.results, solveblock!(e, decls, stream.cache))
+        serialwave!(s, first(workers), wave)
     else
-        append!(stream.results, threadedblocks(e, decls, lanes))
+        runwave!(s, workers, caches, wave, lanes)
+        s.parallel += length(wave)
     end
-    stream.lanes = max(stream.lanes, lanes)
-    stream.batches += 1
-    return commitbatch!(stream, e)
-end
-
-# Resolve external IDs at the actual record, before any future syntax is
-# imported. Never make the names of the pending batch visible to a worker.
-function queueconstant!(stream, e, kind, data)
-    id = freshname(e, data)
-    if id in stream.names
-        reject("duplicate or anonymous declaration")
-    end
-    entercheckedparams!(e, data)
-    params = e.paramsid
-    ty = term(e, decltype(data))
-    body = kind == "axiom" ? Int32(0) : term(e, declvalue(data))
-    if !resolvedterm!(stream, e, ty) || !resolvedterm!(stream, e, body)
-        drainmatrix!(stream, e)
-    end
-    push!(stream.names, id)
-    push!(stream.pending, MatrixDecl(id, params, ty, body, kind, data, stream.line))
-    return nothing
-end
-
-function (stream::MatrixStream)(e, kind, data)
-    if kind in ("axiom", "def", "thm", "opaque") && !unsafedecl(kind, data)
-        queueconstant!(stream, e, kind, data)
-    else
-        drainmatrix!(stream, e)
-        checkgroup!(e, kind, data)
-        stream.special += 1
-    end
-    stream.groups += 1
-    return nothing
+    return commitbatch!(s, first(workers), wave)
 end
 
 function matrixsummary(s)
+    batches = length(s.sizes)
     return (;
-        groups = s.groups, barriers = s.special, batches = s.batches, lanes = s.lanes,
+        groups = s.groups, barriers = s.special, batches, lanes = s.lanes,
+        peak = maximum(s.sizes; init = 0), parallel = s.parallel,
+        mean = iszero(batches) ? 0.0 : sum(s.sizes) / batches,
         judgments = sum(r -> r.judgments, s.results; init = 0),
         substitutions = sum(r -> r.substitutions, s.results; init = 0),
         height = maximum(r -> r.layers, s.results; init = 0),

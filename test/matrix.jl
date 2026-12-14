@@ -86,7 +86,7 @@ end
 function derivationcost(source, root)
     e = K.readexport(K.checkgroup!, IOBuffer(source))
     id = K.term(e, root)
-    d = K.MatrixDecl(0, 1, id, 0, "axiom", K.NO_CONSTANT, 0)
+    d = K.MatrixDecl(0, 1, id, 0, "axiom", K.NO_CONSTANT, 0, false)
     plan = K.ruleplan(e, [d])
     K.startdeclaration!(e)
     table, _ = K.solvelayers!(e, K.MatrixState([d]), plan)
@@ -174,4 +174,98 @@ end
     def!(x, a, ty, elet!(x, prop, prop, ty))
     axiom!(x, name!(x, "b"), econst!(x, a))
     @test matrixoutcome(exporttext(x)) == (1, 0)
+end
+
+# The input is chain-major. With depth d and k chains, the first symbol
+# of each chain can be checked in one common wave regardless of distance.
+function separatedchains(k, depth; bad = 0)
+    x = Export()
+    ty = esort!(x, lsucc!(x, 0))
+    for i in 1:k
+        last = name!(x, "root$i")
+        axiom!(x, last, ty)
+        for j in 2:depth
+            next = name!(x, "item$(i)_$j")
+            value = (i == bad && j == 2) ? ty : econst!(x, last)
+            def!(x, next, ty, value)
+            last = next
+        end
+    end
+    return exporttext(x)
+end
+
+function wavesizes(text)
+    s = K.MatrixStream()
+    K.onlargestack(() -> K.readexport(s, IOBuffer(text)))
+    return s.sizes
+end
+
+@testset "noncontiguous dependencies and parallel publication" begin
+    source = separatedchains(513, 5)
+    @test wavesizes(source) == fill(513, 5)
+    stats = K.matrixcheck(IOBuffer(source))
+    @test stats.groups == 2565
+    @test stats.batches == 5
+    @test stats.peak == stats.mean == 513
+    @test stats.parallel == (Threads.nthreads(:default) > 1 ? 2565 : 0)
+    @test matrixoutcome(source) == referenceoutcome(source)
+    wrong = separatedchains(513, 3; bad = 509)
+    @test matrixoutcome(wrong) == referenceoutcome(wrong) == (1, 0)
+    @test wavesizes(separatedchains(1, 1024)) == ones(Int, 1024)
+end
+
+# Only PredicateOn in indexed-alias is needed to install IsPoint.
+# The two unrelated declarations straddle the inductive record.
+function acrossinductive()
+    rows = fixturelines("indexed-alias.ndjson")
+    x = Export(rows[1:(end - 1)])
+    axiom!(x, name!(x, "before"), 0)
+    add!(x, last(rows))
+    axiom!(x, name!(x, "after"), 0)
+    return exporttext(x)
+end
+
+@testset "scheduling across inductive declarations" begin
+    source = acrossinductive()
+    @test matrixoutcome(source) == referenceoutcome(source) == (0, 4)
+    @test wavesizes(source) == [1, 2]
+    conflict = replace(source, "before" => "IsPoint")
+    @test matrixoutcome(conflict) == referenceoutcome(conflict) == (1, 0)
+    rows = fixturelines("indexed-alias.ndjson")
+    x = Export(rows[1:(end - 1)])
+    axiom!(x, name!(x, "forward"), econst!(x, 8))
+    add!(x, last(rows))
+    later = exporttext(x)
+    @test matrixoutcome(later) == referenceoutcome(later) == (1, 0)
+end
+
+# Both type and body edges, including a let value, constrain a consumer.
+@testset "longest prerequisite path, repeated dependencies and joins" begin
+    x = Export()
+    a, b, c, d, e = (name!(x, n) for n in ("A", "B", "C", "D", "E"))
+    ty = esort!(x, lsucc!(x, 0))
+    axiom!(x, a, ty)
+    axiom!(x, b, econst!(x, a))
+    def!(x, c, ty, econst!(x, a))
+    def!(x, d, ty, econst!(x, c))
+    value = elet!(x, econst!(x, d), econst!(x, b), econst!(x, b))
+    def!(x, e, econst!(x, a), value)
+    text = exporttext(x)
+    @test matrixoutcome(text) == referenceoutcome(text) == (0, 5)
+    @test wavesizes(text) == [1, 2, 1, 1]
+end
+
+@testset "secondary cache collisions and declaration visibility" begin
+    cache = K.lanecolumns()
+    v = K.Judgment(K.Value(17), K.EMPTY, 9)
+    alias = cache.mask + 2
+    K.storecolumn!(cache, 1, 1, 1, v)
+    @test K.seedcolumn(cache, alias, 1, 1) == K.FAILED_JUDGMENT
+    K.storecolumn!(cache, alias, 1, 1, v)
+    @test K.seedcolumn(cache, 1, 1, 1) == K.FAILED_JUDGMENT
+    @test K.seedcolumn(cache, alias, 1, 1) == v
+    x = Export()
+    a = name!(x, "recursive")
+    def!(x, a, esort!(x, lsucc!(x, 0)), econst!(x, a))
+    @test matrixoutcome(exporttext(x)) == referenceoutcome(exporttext(x)) == (1, 0)
 end

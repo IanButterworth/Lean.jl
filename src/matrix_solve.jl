@@ -214,7 +214,7 @@ struct MatrixResult
 end
 
 # Copy successful closed columns only after every root passed.
-function remembercolumns!(cache::Union{Nothing, ClosedColumns}, e, decls, plan, table)
+function remembercolumns!(cache::ClosedColumns, e, decls, plan, table)
     count = 0
     for (i, row) in enumerate(plan.rules)
         if row.extend || row.term == 0
@@ -222,7 +222,7 @@ function remembercolumns!(cache::Union{Nothing, ClosedColumns}, e, decls, plan, 
         end
         count += 1
         n = e.nodes[row.term]
-        if cache !== nothing && isclosed(n)
+        if isclosed(n)
             params = leveldependent(n) ? decls[row.owner].params : IDSUB
             storecolumn!(cache, row.term, params, e.store.lookup_epoch, table[i])
         end
@@ -230,10 +230,10 @@ function remembercolumns!(cache::Union{Nothing, ClosedColumns}, e, decls, plan, 
     return count
 end
 
-function solveblock!(e, decls, cache = nothing)
+function solveblock!(e, decls, cache)
     startdeclaration!(e)
     state = MatrixState(decls)
-    plan = ruleplan(e, decls, isnothing(cache) ? ClosedColumns() : cache)
+    plan = ruleplan(e, decls, cache)
     try
         table, substitutions = solvelayers!(e, state, plan)
         for (i, (ty, body)) in enumerate(plan.roots)

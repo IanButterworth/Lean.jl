@@ -22,12 +22,9 @@ Use the separate Arena benchmark for retired instruction counts.
 
 ## From the export to a finite operator
 
-1. **Freeze the environment.** Resolve external IDs during import. Queue a
-   contiguous run of ordinary declarations whose constant references are
-   already available. Encountering an unresolved edge or a string literal
-   flushes prior work. Inductive and quotient groups pass through the
-   existing checker in order. Unsafe declarations retain their original
-   rejection and deferral semantics.
+1. **Schedule declarations.** Check name visibility in input order, then
+   reorder verification by dependency height. Freeze syntax and checked
+   declarations during each wave. See the scheduling rules below.
 2. **Build concrete judgments.** Intern a syntax ID, a lexical context row
    and the universe parameter list. Closed syntax ignores the context,
    and level-independent syntax ignores the parameter list. A context
@@ -45,10 +42,39 @@ Use the separate Arena benchmark for retired instruction counts.
    complete input from the preceding stage. No row consumes another row
    of the same layer.
 5. **Validate the roots and commit.** Check the declared sort, the Prop
-   restriction on theorems and the body's type. Only after every block
-   succeeds are declarations and certified primitives installed in source
-   order. A failure discards the per-stream environment. A batch can report
-   a different failing subterm or detect a different error first.
+   restriction on theorems and the body's type. After every tile succeeds,
+   install the wave before starting the next one. A failure discards the
+   per-stream environment. Multiple errors may be reported in a different
+   order. Each failed root retains its original input line.
+
+## Declaration waves
+
+Let \(A_{ij}=1\) if declaration \(i\) references pending declaration \(j\)
+in its type or value and \(-\infty\) otherwise. The import pass checks each
+reachable constant before reserving the new name. It rejects forward and
+self references, earlier unsafe names and duplicate declarations, including
+aliases. The pending part of \(A\) is therefore strictly lower triangular
+in input order. Compute the max-plus recurrence
+
+\[
+ h_i = \max\{1,\max_j(A_{ij}+h_j)\}.
+\]
+
+`termheight!` and `producerheight!` factor this product through the shared
+syntax DAG. The maximum for each subexpression is memoized. Already checked
+producers contribute height zero to the term. After a slice is committed,
+all positive term heights used in it become zero. Equal heights constitute
+a wave. For input ordered as 513 independent chains of length five this
+yields five waves of 513 declarations each.
+
+An inductive group requests only the transitive predecessors of its types,
+constructors, recursors and rule bodies. Its mutually scoped names stay
+under the existing group checker. Unrelated work remains pending across
+the group. Quotients, unsafe records, first-time string infrastructure and
+native operation registration preserve their original visibility boundaries.
+Projections and natural literals require already validated infrastructure.
+This gives the earliest layers within each requested dependency closure.
+It does not optimize over all possible placements of special groups.
 
 ## One layer
 
@@ -79,13 +105,16 @@ derivations or searches for a minimum over competing rules.
 
 ## Parallel execution and limits
 
-The default Julia thread pool executes independent blocks of declarations,
-with a target of 16 declarations per worker. Each has private value handles,
-universe interning, substitution tables and reduction caches. Blocks can
-finish at different times and join before publication. A layer of at least
-1,024 rows also distributes the pure projection and cost product in tiles of
-512, including inside a single large proof. The mutable semantic operations
-within a worker run sequentially.
+For a wave of size `n`, the default Julia pool runs up to `ceil(n/16)`
+workers. Each starts with a tile of at most 64 declarations and claims more
+tiles via an atomic cursor. Each tile has exactly one writer. A worker
+reuses its private value store, universe interning and closed judgments
+across a slice. A cached seed must match the term ID, parameter list and
+store epoch, including after a collision in a secondary worker's table.
+Tasks join before publication. A layer of at least 1,024 rows also
+distributes the pure projection and cost product in tiles of 512, including
+inside a single large proof. The mutable semantic operations within a
+worker run sequentially.
 
 The existing evaluator computes weak head normal forms, definitional
 equality, projection types and individual Π instantiations. This preserves
@@ -97,11 +126,14 @@ implementation nor a proof of equivalence to Lean's kernel is included.
 | Counter | Meaning |
 | --- | --- |
 | `groups`, `barriers` | All checked declaration groups and those handled by the special-group path |
-| `batches`, `lanes` | Number of ordinary batches and peak number of independent declaration blocks in one batch |
+| `batches`, `lanes` | Number of ordinary waves and maximum number of workers assigned to one wave |
+| `mean`, `peak` | Mean and maximum number of independent ordinary declarations per wave |
+| `parallel` | Ordinary declarations in waves assigned to at least two workers |
 | `judgments` | Fresh syntax judgments across blocks, excluding extension rows and cached seeds |
 | `substitutions` | Sum of the distinct Π and argument pairs within each block |
 | `height`, `width` | Maximum layer count and maximum rows in one layer of a worker block |
 
-Counts can vary with the partition. More workers can repeat shared subterms
+Wave widths measure available work. They do not measure simultaneous execution
+or speedup. Judgment counts can vary with tile assignment. Workers can repeat shared subterms
 and require additional copies of universe data. A narrow dependency chain
 offers little parallelism, even with abundant memory.

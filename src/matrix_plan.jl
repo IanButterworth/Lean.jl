@@ -8,6 +8,7 @@ struct MatrixDecl
     kind::String
     data::Union{ConstantFields, Dict{String, Any}}
     line::Int
+    registers::Bool
 end
 
 struct RuleRow
@@ -66,6 +67,7 @@ end
 # Only retain closed judgments across batches. The checked environment
 # grows monotonically, but the value store may recycle its handles.
 struct ClosedColumn
+    term::Int32
     params::Int32
     epoch::UInt32
     ty::Value
@@ -73,12 +75,22 @@ struct ClosedColumn
 end
 struct ClosedColumns
     cells::Vector{ClosedColumn}
+    mask::Int
 end
-ClosedColumns() = ClosedColumns(ClosedColumn[])
+ClosedColumns() = ClosedColumns(ClosedColumn[], typemax(Int))
+# A secondary lane is short-lived and may first see a very large syntax ID.
+# Collisions can evict a seed, never alias two expressions.
+function lanecolumns()
+    return ClosedColumns(ClosedColumn[], (1 << 17) - 1)
+end
+function columnslot(cache, id)
+    return 1 + ((Int(id) - 1) & cache.mask)
+end
 function seedcolumn(cache, id, params, epoch)
-    if id <= length(cache.cells)
-        cell = cache.cells[id]
-        if cell.params == params && cell.epoch == epoch
+    slot = columnslot(cache, id)
+    if slot <= length(cache.cells)
+        cell = cache.cells[slot]
+        if cell.term == id && cell.params == params && cell.epoch == epoch
             return Judgment(cell.ty, EMPTY, cell.cost)
         end
     end
@@ -87,12 +99,13 @@ end
 
 function storecolumn!(cache, id, params, epoch, value)
     cells = cache.cells
-    if id > length(cells)
+    slot = columnslot(cache, id)
+    if slot > length(cells)
         n = length(cells)
-        resize!(cells, max(id, 2n, 16))
-        fill!(@view(cells[(n + 1):end]), ClosedColumn(0, 0, NONE, 0))
+        resize!(cells, max(slot, 2n, 16))
+        fill!(@view(cells[(n + 1):end]), ClosedColumn(0, 0, 0, NONE, 0))
     end
-    cells[id] = ClosedColumn(params, epoch, value.ty, value.cost)
+    cells[slot] = ClosedColumn(id, params, epoch, value.ty, value.cost)
     return nothing
 end
 
