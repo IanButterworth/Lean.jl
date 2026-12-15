@@ -863,5 +863,5 @@ end
         end
         @inbounds t.slots[i] = s
     end
-    return
+    return release!(e.rehash)
 end

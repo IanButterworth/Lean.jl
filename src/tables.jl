@@ -243,9 +243,9 @@ end
 function table(e, ::Val{F}) where {F}
     return getfield(e.tables, F)
 end
-@noinline growtable!(e, t::Val) = grow!(table(e, t), e.rehash)
+@noinline growtable!(e, t::Val) = (grow!(table(e, t), e.rehash); release!(e.rehash))
 # Grow the checker's own memo named by `t`.
-@noinline growfield!(e, ::Val{F}) where {F} = grow!(getfield(e, F), e.rehash)
+@noinline growfield!(e, ::Val{F}) where {F} = (grow!(getfield(e, F), e.rehash); release!(e.rehash))
 getvalue(e, t::Val, k::Union{Key, UInt64}, h::UInt64)::Value = Value(memoget(table(e, t), k, h) % Int32)
 function putvalue!(e, t::Val, k::Key, h::UInt64, v::Value)::Value
     if memoput!(table(e, t), k, h, word(v) % UInt32)
