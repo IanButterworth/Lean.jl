@@ -184,24 +184,27 @@ function ctorfield(e::ExportEnv, name::Int32, index::Int32, v::Value)::Value
 end
 
 @inline function pushenv(e::ExportEnv, env::Env, v::Value)::Env
-    key = nodeword(ordinal(v), ordinal(env))
-    known, slot = pairlookup(e.tables.envs, key)
+    known, slot = envlookup(e.tables.envs, e.store.envs, v, env)
     if !(iszero(known))
         return Env(known)
     end
-    return newenv(e, env, v, key, slot)
+    return newenv(e, env, v, slot)
 end
-@inline function newenv(e::ExportEnv, env::Env, v::Value, key::UInt64, slot::Int)::Env
+@inline function newenv(e::ExportEnv, env::Env, v::Value, slot::Int)::Env
     tail = isempty(env) ? EMPTY_ENV_REC : envrec(e, env)
     sizeopen = tail.sizeopen + Int32(1)
     if sizeopen >= 0 && isopen(e, v)
         (sizeopen |= typemin(Int32))
     end
     node = newenv!(e, EnvRec(v, env, tail.tail, sizeopen))
-    if pairinsert!(e.tables.envs, key, slot, word(node) % UInt32)
-        growtable!(e, Val(:envs))
+    if envinsert!(e.tables.envs, slot, word(node) % UInt32)
+        growenvtable!(e)
     end
     return node
+end
+@noinline function growenvtable!(e::ExportEnv)
+    grow!(e.tables.envs, e.rehash, e.store.envs)
+    return release!(e.rehash)
 end
 # Keep only the slots expression `id` reads, so closures that agree on them
 # share one environment. Unread slots below the deepest read hold UNUSED.

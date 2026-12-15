@@ -225,7 +225,7 @@ struct ValueTables
     agrees::ScopeWindow
     closures::ScopeWindow
     alpha::AlphaJudgmentCache
-    envs::PairMemo
+    envs::EnvTable
     trims::TrimWindow
     spines::SpineTable
     consts::Memo{ScopeSlot}
@@ -293,7 +293,7 @@ function evaltables(sizes)
         ScopeWindow(sizes.agrees),
         ScopeWindow(sizes.closures),
         AlphaJudgmentCache(),
-        PairMemo(sizes.envs),
+        EnvTable(sizes.envs),
         TrimWindow(sizes.trims),
         SpineTable(sizes.spines),
     )
