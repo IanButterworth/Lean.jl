@@ -87,7 +87,8 @@ function recycle!(m::Memo{S}) where {S}
     return nothing
 end
 
-@inline pairhash(a::UInt64, b::UInt32)::UInt64 = mix(scopehash(a), UInt64(b))
+# Use the 32-bit key component as the CRC seed. The table compares all 96 key bits.
+@inline pairhash(a::UInt64, b::UInt32)::UInt64 = mix(UInt64(b), a)
 const Key = Tuple{UInt64, UInt32}
 @inline function keyhash(k::Key)
     return pairhash(k[1], k[2])
@@ -363,8 +364,8 @@ TrimKey(env::Env, mask::UInt64)::Key = (mask, word(env) % UInt32)
 ProjKey(source::Value, name::Int32, index::Int32)::Key = (nodeword(name, index), word(source) % UInt32)
 # A computation rule of a recursor for a constructor at universe arguments.
 RuleKey(rec::Int32, ctor::Int32, levels::Int32)::Key = (nodeword(rec, ctor), reinterpret(UInt32, levels))
-# A local introduced at a binder depth for a domain.
-LocalKey(depth::Int, dom::Value)::Key = (UInt64(depth), word(dom) % UInt32)
+# Rotate the depth away from the domain seed to keep adjacent handles distinct in the hash.
+LocalKey(depth::Int, dom::Value)::Key = (bitrotate(UInt64(depth), 32), word(dom) % UInt32)
 
 # Interned neutral spines, probed without building the argument vector.
 # Each nonzero slot packs the hash in the low half and the app handle above it.
