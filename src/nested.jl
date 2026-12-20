@@ -92,13 +92,31 @@ function nestedcontainer!(e::ExportEnv, hd, as, g, c, outerfamilies)
 end
 
 function addnestedcontainer!(e, key, hd, params, g, c, outerfamilies)
-    _, ni, children = e.families[constname(e, hd)]
     if !(all(a -> containerparameter(e, a, c.outer, outerfamilies, c.ids), params))
         decline("open nested container parameter")
     end
+    id = constname(e, hd)
+    group = get(e.mutuals, id, nothing)
+    if isnothing(group)
+        return addauxiliary!(e, key, hd, params, g, c)
+    end
+    target = 0
+    for sibling in group
+        head = mkconst(e, sibling, constlevels(e, hd))
+        index = addauxiliary!(e, applied(e, head, params), head, params, g, c)
+        if sibling == id
+            target = index
+        end
+    end
+    return target
+end
+
+# Auxiliary motives follow declaration order, including siblings not directly referenced.
+function addauxiliary!(e, key, hd, params, g, c)
+    _, ni, children = e.families[constname(e, hd)]
     push!(g.families, key)
     push!(g.ctorlists, children)
-    push!(g.indices, containerindices(e, hd, params, ni, c.fresh))
+    push!(g.indices, containerindices(e, hd, params, ni, c, g))
     target = length(g.families)
     if !(target <= c.naux + length(c.ids))
         reject("too few nested auxiliaries")
@@ -107,10 +125,24 @@ function addnestedcontainer!(e, key, hd, params, g, c, outerfamilies)
 end
 
 # The index variables of a container specialization.
-function containerindices(e, hd, params, ni, fresh)
+function containerindices(e, hd, params, ni, c, g)
     d = e.declarations[constname(e, hd)]
     cur = evaluate(e, d.ty, scope(e, d.paramsid, constlevels(e, hd)))
-    return first(telescope(e, entercontainerparams(e, cur, params), ni, fresh))
+    vars, terminal = telescope(e, entercontainerparams(e, cur, params), ni, c.fresh)
+    level = sortlevel(e, sortterminal(e, terminal))
+    if !(ueq(e.universes, level, first(g.sorts)))
+        reject("nested container universe")
+    end
+    for v in vars
+        if any(id -> mentions(e, vartype(e, v), id), c.ids)
+            reject("nested occurrence in index type")
+        end
+    end
+    st = get(e.structures, constname(e, hd), nothing)
+    if e.renovation && g.zero && !isnothing(st) && st.projections
+        reject("impredicative auxiliary with projections")
+    end
+    return vars
 end
 
 function nestedfields!(e, cur, index, g, c, outerfamilies)
@@ -199,7 +231,29 @@ function groupuniverse(e, sorts, c)
         reject("mutually defined inductive types must live in the same universe")
     end
     nonzero = ueq(e.universes, universe!(e.universes, LMax, c.one, level), level)
-    return (; prop = !nonzero, zero = ueq(e.universes, level, ZERO))
+    zero = ueq(e.universes, level, ZERO)
+    if !(e.renovation)
+        return (; prop = !nonzero, zero)
+    end
+    return groupfeatures(c, nonzero, zero)
+end
+
+function groupfeatures(c, nonzero, zero)
+    imp = first(c.types)["isImpredicative"]
+    large = first(c.types)["hasLargeElim"]
+    for t in c.types
+        checkfeatures(t, zero, t["isRec"])
+        if t["isK"]
+            reject("mutual K target")
+        end
+        if !(imp == t["isImpredicative"] && large == t["hasLargeElim"])
+            reject("inconsistent group flags")
+        end
+    end
+    if large && !nonzero
+        reject("mutual large elimination")
+    end
+    return (; prop = !large, zero = imp)
 end
 
 function nestedfamily(e, t, j, s, c)
@@ -266,7 +320,7 @@ function nestedminors!(e, c, g, metadata)
     if !(nm == nouter + c.naux && nm > 1)
         reject("incorrect nested auxiliary count")
     end
-    checkgroupflags(c, minors)
+    checkgroupflags(e, c, minors)
     for (cid, (cd, _)) in metadata
         e.declarations[cid] = cd
     end
@@ -298,7 +352,7 @@ end
 
 # The kernel computes `isRec` and `isReflexive` once for the whole group, over
 # the constructors of the nested auxiliary types as well.
-function checkgroupflags(c, minors)
+function checkgroupflags(e, c, minors)
     specs = Iterators.flatten(minors)
     isrec = any(spec -> !isempty(spec.recursive), specs)
     reflexive = any(spec -> spec.reflexive, specs)
@@ -306,7 +360,7 @@ function checkgroupflags(c, minors)
         if !(t["isRec"] == isrec)
             reject("incorrect recursive flag")
         end
-        if !(t["isReflexive"] == reflexive)
+        if !e.renovation && !(t["isReflexive"] == reflexive)
             reject("incorrect reflexive flag")
         end
     end
@@ -441,7 +495,8 @@ function nestedrules!(e, r, rid, i, c, g, minors, total, recnames)
     for rule in r["rules"]
         nestedrule!(e, rule, rs, g.ctorlists[i], minors[i], prefix, recvals, offset, rules)
     end
-    if !(length(rules) == length(g.ctorlists[i]))
+    expected = (e.renovation && g.proprec) ? 0 : length(g.ctorlists[i])
+    if length(rules) != expected
         reject("missing nested computation rule")
     end
     return e.recursors[rid] = RecInfo(c.np, nm, length(g.indices[i]), total, false, rules)
@@ -500,14 +555,16 @@ end
 function installnestedfamilies!(e, c, g, minors)
     for (i, fid) in enumerate(c.ids)
         ctors = g.ctorlists[i]
+        if length(c.ids) > 1
+            e.mutuals[fid] = c.ids
+        end
         ni = length(g.indices[i])
         e.families[fid] = (Int(c.np), ni, ctors)
         for (cid, spec) in zip(ctors, minors[i])
             e.constructors[cid] = (fid, Int32(c.np), Int32(length(spec.fields)))
         end
         if length(ctors) == 1
-            recursive = first(c.types)["isRec"] == true
-            e.structures[fid] = StructInfo(only(ctors), c.np, length(only(minors[i]).fields), ni != 0, recursive, false)
+            e.structures[fid] = structureinfo(e, c.types[i], only(ctors), length(only(minors[i]).fields), false)
         end
     end
     return
@@ -530,7 +587,7 @@ function containerparameter(e::ExportEnv, v, allowed, families, ids)
     if isconst(e, head)
         i = findfirst(==(constname(e, head)), ids)
         if !(isnothing(i))
-            return uniformoccurrence(e, v, families[i])
+            return nestedparameter(e, v, allowed, families, ids, i)
         end
     end
     if isvar(e, v)
@@ -569,16 +626,31 @@ end
 # be the declared family applied to its own parameters, as for direct
 # occurrences (the kernel's uniform-occurrence check).
 function uniformoccurrence(e::ExportEnv, v::Value, family::Value)::Bool
-    if rigid(e, v, family)
-        return true
-    end
-    _, params = spine(e, family)
-    _, args = spine(e, v)
-    if length(args) < length(params)
+    h, params = spine(e, family)
+    actual, args = spine(e, v)
+    if length(args) < length(params) || !rigid(e, h, actual)
         return false
     end
     if !(all(rigid(e, a, b) for (a, b) in zip(params, args)))
         reject("nonuniform parameter")
     end
-    return false
+    return true
+end
+
+# Indices may refer to locally bound variables but cannot capture other fields.
+function nestedparameter(e, v, allowed, families, ids, i)
+    if !uniformoccurrence(e, v, families[i])
+        return false
+    end
+    params = nargs(e, families[i])
+    for j in (params + 1):nargs(e, v)
+        arg = argument(e, v, j)
+        if any(id -> mentions(e, arg, id), ids)
+            reject("nested occurrence in index")
+        end
+        if !(containerparameter(e, arg, allowed, families, ids))
+            return false
+        end
+    end
+    return true
 end

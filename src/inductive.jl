@@ -275,7 +275,9 @@ function finishconstructors!(e, f, ctorinfo, isrec, reflexive)
     if !(f.t["isRec"] == isrec)
         reject("incorrect recursive flag")
     end
-    if !(f.t["isReflexive"] == reflexive)
+    if e.renovation
+        checkfeatures(f.t, ueq(e.universes, sortlevel(e, f.terminal), ZERO), isrec)
+    elseif !(f.t["isReflexive"] == reflexive)
         reject("incorrect reflexive flag")
     end
     for (cid, cd, _, _, _) in ctorinfo
@@ -302,7 +304,8 @@ function singlefields(e, f, fields, out, singleton, reflexive)
     for x in fields
         lev = valuesort(e, vartype(e, x))
         level = sortlevel(e, f.terminal)
-        if !ueq(e.universes, level, ZERO) && !ueq(e.universes, universe!(e.universes, LMax, lev, level), level)
+        imp = e.renovation ? f.t["isImpredicative"] : ueq(e.universes, level, ZERO)
+        if !imp && !ueq(e.universes, universe!(e.universes, LMax, lev, level), level)
             reject("constructor field universe too large")
         end
         if mentions(e, vartype(e, x), f.id)
@@ -337,6 +340,17 @@ end
 
 function checkkflag(e, r, f, c)
     isk = ueq(e.universes, sortlevel(e, f.terminal), ZERO) && c.nctors == 1 && isempty(c.ctorinfo[1][3])
+    if e.renovation
+        t = f.t
+        if t["isK"] && !isk
+            reject("invalid K target")
+        end
+        isk = t["isK"]
+        eligible = c.nonzero || c.nctors == 0 || isk || t["hasEta"]
+        if t["hasLargeElim"] && !eligible
+            reject("invalid large elimination")
+        end
+    end
     if !(r["k"] == isk)
         reject("incorrect K flag")
     end
@@ -369,7 +383,8 @@ function checksinglemetadata(e, r, rid, f, c)
 end
 
 function singletarget(e, f, c, rd)
-    return if c.nonzero || c.singleton
+    large = e.renovation ? f.t["hasLargeElim"] : (c.nonzero || c.singleton)
+    return if large
         params, recparams = declparams(e, f.decl), declparams(e, rd)
         if !(length(recparams) == length(params) + 1 && @view(recparams[2:end]) == params)
             reject("incorrect large elimination universe")
@@ -427,7 +442,8 @@ end
 
 function singlerules!(e, f, c, r)
     rules = Dict{Int32, ComputationRule}()
-    if !(length(r.r["rules"]) == c.nctors)
+    expected = (e.renovation && !f.t["hasLargeElim"]) ? 0 : c.nctors
+    if length(r.r["rules"]) != expected
         reject("missing computation rules")
     end
     for rule in r.r["rules"]
@@ -505,8 +521,8 @@ function installsingle!(e, f, c, r, rules)
         e.constructors[cid] = (f.id, Int32(f.np), Int32(length(c.ctorinfo[i][3])))
     end
     if c.nctors == 1
-        e.structures[f.id] =
-            StructInfo(only(c.ctorids), f.np, length(c.ctorinfo[1][3]), f.ni != 0, c.isrec, (!c.nonzero && c.singleton))
+        proofeta = !c.nonzero && c.singleton
+        e.structures[f.id] = structureinfo(e, f.t, only(c.ctorids), length(c.ctorinfo[1][3]), proofeta)
     end
     return installsingleprimitives!(e, f, c)
 end
@@ -541,4 +557,34 @@ function isboolshape(e, f, c)
         all(x -> isempty(x[3]), c.ctorinfo) &&
         ueq(e.universes, sortlevel(e, f.terminal), universe!(e.universes, LSucc, ZERO)) &&
         c.ctorids == [get(e.parts, (f.id, "false"), 0), get(e.parts, (f.id, "true"), 0)]
+end
+
+# Feature flags grant permissions. A family can opt out even when eligible.
+function checkfeatures(t, zero, recursive)
+    for key in ("isImpredicative", "isK", "hasProjections", "hasEta", "hasLargeElim", "isRec")
+        if !(t[key] isa Bool)
+            reject("expected Boolean inductive flag")
+        end
+    end
+    imp = t["isImpredicative"]
+    if imp && (!zero || t["hasLargeElim"])
+        reject("invalid impredicative family")
+    end
+    if t["hasProjections"]
+        if !(!imp && length(t["ctors"]) == 1 && t["numIndices"] == 0)
+            reject("invalid projections")
+        end
+    end
+    if t["hasEta"] && (!t["hasProjections"] || recursive)
+        reject("invalid eta")
+    end
+    return
+end
+
+function structureinfo(e, t, ctor, fields, proofeta)
+    indexed = t["numIndices"] != 0
+    recursive = t["isRec"]
+    projections = e.renovation ? t["hasProjections"] : !indexed
+    eta = e.renovation ? t["hasEta"] : (projections && !recursive)
+    return StructInfo(ctor, t["numParams"], fields, indexed, recursive, proofeta, projections, eta)
 end

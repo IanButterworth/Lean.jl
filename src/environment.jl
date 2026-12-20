@@ -1,4 +1,4 @@
-@enum TermTag::UInt8 Bound SortTerm ConstTerm App Lam Pi LetTerm Proj NatLit StrLit Annot
+@enum TermTag::UInt8 Bound SortTerm ConstTerm App Lam Pi LetTerm Proj NatLit StrLit Annot BytesLit
 # `flags` caches the facts the evaluator reads on every visit; see `nodeflags`.
 struct Node
     tag::TermTag
@@ -103,6 +103,8 @@ struct StructInfo
     recursive::Bool
     # A proposition that eliminates into every sort, so all its fields are proofs.
     proofeta::Bool
+    projections::Bool
+    eta::Bool
 end
 # Kernel name IDs are dense even when the external export uses sparse IDs.
 # A direct lookup avoids hashing on each delta, projection and recursor step.
@@ -492,6 +494,7 @@ function AlphaCache()
 end
 
 Base.@kwdef mutable struct ExportEnv
+    renovation::Bool = false
     const nameids::ExportIDs = ExportIDs()
     const levelids::ExportIDs = ExportIDs()
     const termids::ExportIDs = ExportIDs()
@@ -516,6 +519,7 @@ Base.@kwdef mutable struct ExportEnv
     const declarations::NameTable{Declaration} = NameTable{Declaration}()
     const recursors::PooledTable{RecInfo} = PooledTable{RecInfo}()
     const structures::NameTable{StructInfo} = NameTable{StructInfo}()
+    const mutuals::Dict{Int32, Vector{Int32}} = Dict{Int32, Vector{Int32}}()
     const families::PooledTable{Tuple{Int, Int, Vector{Int32}}} = PooledTable{Tuple{Int, Int, Vector{Int32}}}()
     # Inductive family, parameter count and field count of each constructor.
     const constructors::NameTable{NTuple{3, Int32}} = NameTable{NTuple{3, Int32}}()

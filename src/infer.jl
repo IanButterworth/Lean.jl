@@ -269,10 +269,17 @@ end
     if n.tag == StrLit
         return strings(e)
     end
+    if n.tag == BytesLit
+        return bytearraytype(e)
+    end
     return decline("inference of $(n.tag)")
 end
 function naturals(e::ExportEnv)::Value
     if !(first(e.nat) != 0)
+        id = get(e.parts, (Int32(1), "Nat"), Int32(0))
+        if id in e.unsafenames
+            undeclared(e, id)
+        end
         decline("natural literal without validated Nat")
     end
     return mkconst(e, first(e.nat), Int32(1))
@@ -576,7 +583,7 @@ function projtype(e::ExportEnv, name::Int32, index::Int32, source::Value)::Value
     for x in args
         r = @instpi(e, @topi(e, r), x)
     end
-    return fieldtype(e, r, name, index, source, isprop(e, ty))
+    return fieldtype(e, r, name, index, source, (!e.renovation && isprop(e, ty)))
 end
 # The structure a projection reads from, rejecting a source that is not one of its values.
 function projstructure(e::ExportEnv, name::Int32, index::Int32, head::Value)
@@ -587,7 +594,7 @@ function projstructure(e::ExportEnv, name::Int32, index::Int32, head::Value)
     if isnothing(st)
         reject("projection from non-structure")
     end
-    if st.indexed
+    if !st.projections
         reject("projection from non-structure")
     end
     if !(0 <= index < st.nfields)

@@ -13,11 +13,12 @@ Lean.jl requires Julia 1.12.6 or later.
 
 On ARM64 or x86-64 Linux, enter the Nix development shell from the repository
 root. It provides Julia 1.14.0-beta2, elan, and perf. To produce an input, use
-Lean 4.36.0's `leanexport` (NDJSON format 3.1.0).
+Lean 4.38.0-rc1's `leanexport` (NDJSON format 3.2.0). The checker also reads
+format 3.1.0 from earlier toolchains.
 
 ```sh
 nix develop
-elan run leanprover/lean4:v4.36.0 leanexport Init > Init.ndjson
+elan run leanprover/lean4:v4.38.0-rc1 leanexport Init > Init.ndjson
 julia --project=. bin/check.jl Init.ndjson
 ```
 
@@ -38,6 +39,21 @@ julia> Lean.check("Init.ndjson")
 `IO` stream, which remains open after the call. Use `?Lean.check` for details.
 The first import builds a package image with native code for common checking paths.
 Julia compiles any remaining specializations as needed.
+
+## Replaying the Arena suite
+
+Download the current public suite into an empty directory and run both
+verdict classes. A decline or an unexpected verdict fails the test.
+
+```sh
+suite=$(mktemp -d)
+curl -fL https://arena.lean-lang.org/lean-arena-tests.tar.gz -o "$suite/suite.tar.gz"
+tar -xzf "$suite/suite.tar.gz" -C "$suite"
+julia --startup-file=no --project=. test/arena.jl "$suite"
+```
+
+The downloadable suite omits large exports such as Mathlib. Its contents
+change during a round. To reproduce a run, retain the archive and its SHA-256.
 
 ## Single-thread benchmarks
 

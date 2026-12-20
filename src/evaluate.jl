@@ -371,6 +371,9 @@ end
     if n.tag == StrLit
         return mkstring(e, n.a)
     end
+    if n.tag == BytesLit
+        return bytearrayvalue(e, codeunits(e.literals[n.a]))
+    end
     return decline("evaluation of $(n.tag)")
 end
 function natliteral(e::ExportEnv, i::Int32)::Union{UInt64, BigInt}

@@ -1149,7 +1149,7 @@ end
     e.declarations[box] = K.Declaration(e.paramsid, type, 0)
     e.declarations[alias] = K.Declaration(e.paramsid, type, ty, 1)
     e.declarations[ctor] = K.Declaration(e.paramsid, refalias, 0)
-    e.structures[box] = K.StructInfo(ctor, 0, 2, false, false, false)
+    e.structures[box] = K.StructInfo(ctor, 0, 2, false, false, false, true, true)
     family = K.mkconst(e, box, Int32[])
     major = K.mkvar(e, 0, family)
     @test K.issort(e, K.projtype(e, box, Int32(0), major))
@@ -1184,7 +1184,7 @@ end
     body = pi(deep, node(K.Node(K.App, family, bound(2))))
     e.declarations[box] = K.Declaration(e.paramsid, pi(prop, prop), 0)
     e.declarations[ctor] = K.Declaration(e.paramsid, pi(prop, pi(type, body)), 0)
-    e.structures[box] = K.StructInfo(ctor, 1, 2, false, false, false)
+    e.structures[box] = K.StructInfo(ctor, 1, 2, false, false, false, true, true)
     param = K.mkvar(e, 0, K.mksort(e, K.ZERO))
     ty = K.applyval(e, K.mkconst(e, box, K.NOLEVELS), param)
     field = K.projtype(e, box, Int32(1), K.mkvar(e, 1, ty))
@@ -1201,7 +1201,7 @@ end
     body = pi(dependent, node(K.Node(K.App, family, bound(2))))
     e.declarations[box] = K.Declaration(e.paramsid, pi(predicate, prop), 0)
     e.declarations[ctor] = K.Declaration(e.paramsid, pi(predicate, pi(type, body)), 0)
-    e.structures[box] = K.StructInfo(ctor, 1, 2, false, false, false)
+    e.structures[box] = K.StructInfo(ctor, 1, 2, false, false, false, true, true)
     predty = K.evaluate(e, predicate, K.EMPTY, K.IDSUB)
     ty = K.applyval(e, K.mkconst(e, box, K.NOLEVELS), K.mkvar(e, 0, predty))
     @test_throws K.Verdict K.projtype(e, box, Int32(1), K.mkvar(e, 1, ty))
@@ -2346,5 +2346,20 @@ end
     for decided in (true, false), proves in (true, false)
         @test verdict(legacyitecase(:counterfeit, decided, proves)) == 1
         @test expensiveverdict(legacyitecase(:counterfeit, decided, proves), ITE_LEGACY_THEOREMS) == 1
+    end
+end
+
+# Lean 4.38.0-rc1, leanexport Feature -- Marker, for "inductive Marker : Prop where | here".
+@testset "Export format 3.2.0" begin
+    marker = read(joinpath(@__DIR__, "fixtures", "Marker.ndjson"), String)
+    @test verdict(marker) == 0
+    @test verdict(replace(marker, "\"isK\":true" => "\"isK\":false")) == 1
+    @test verdict(replace(marker, "\"hasEta\":true" => "\"hasEta\":false")) == 0
+    @test verdict(replace(marker, "\"hasProjections\":true" => "\"hasProjections\":false")) == 1
+    @test verdict(replace(marker, "\"isImpredicative\":false" => "\"isImpredicative\":true")) == 1
+    @test verdict(replace(marker, "\"hasLargeElim\":true" => "\"hasLargeElim\":false")) == 1
+    header = first(split(marker, '\n'))
+    for (hex, code) in (("", 0), ("00ff", 0), ("0", 1), ("AB", 1), ("zz", 1), ("0x00", 1))
+        @test verdict(header * "\n{\"byteArrayVal\":\"$hex\",\"ie\":0}\n") == code
     end
 end

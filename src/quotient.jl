@@ -123,7 +123,7 @@ function quotientresult(e, kind, cur, A, r, q, us, prop, eq)
     if kind == "type"
         u = us[1]
         lifted = universe!(e.universes, LMax, universe!(e.universes, LSucc, ZERO), u)
-        return rigid(e, cur, mksort(e, u)) || quotientsame(e, cur, mksort(e, lifted))
+        return (!e.renovation && rigid(e, cur, mksort(e, u))) || quotientsame(e, cur, mksort(e, lifted))
     elseif kind == "ctor"
         _, cur = quotientbinder(e, cur, A)
         quotientsame(e, cur, q)

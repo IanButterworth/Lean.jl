@@ -207,7 +207,7 @@ function defeqstuck(e::ExportEnv, t::Value, s::Value)::Bool
     if r >= 0
         return r == 1
     end
-    return unitlike(e, t, s)
+    return (e.renovation && partialeta(e, t, s)) || unitlike(e, t, s)
 end
 # Answers of the partial tests below: -1 for unknown, else 0 or 1.
 answer(r::Bool)::Int = Int(r)
@@ -866,6 +866,9 @@ function closednat(e::ExportEnv, t::Value, s::Value)::Int
     if (isopen(e, t) || isopen(e, s))
         return -1
     end
+    if (iszeronat(e, t, rec(e, t)) && positivepower(e, s)) || (iszeronat(e, s, rec(e, s)) && positivepower(e, t))
+        return 0
+    end
     tv = reducenat(e, t)
     if !(isnone(tv))
         return answer(defeqcore(e, tv, s))
@@ -901,7 +904,7 @@ function etabody(e::ExportEnv, t::Value, s::Value, p::Value)::Bool
     return r
 end
 function structlike(st::Union{Nothing, StructInfo})
-    return !isnothing(st) && !st.indexed && !st.recursive
+    return !isnothing(st) && st.eta
 end
 function etastruct(e::ExportEnv, t::Value, s::Value)::Bool
     if !(isapp(e, s))
@@ -944,6 +947,9 @@ end
 # Values of a structure type without fields are all equal.
 function unitlike(e::ExportEnv, t::Value, s::Value)::Bool
     tt = whnf(e, valuetype(e, t))
+    if e.renovation
+        return unitliketype(e, tt) && @defeq(e, tt, valuetype(e, s))
+    end
     head = headval(e, tt)
     if !(isconst(e, head))
         return false
@@ -956,4 +962,107 @@ function unitlike(e::ExportEnv, t::Value, s::Value)::Bool
 end
 function compareval(e::ExportEnv, a::Value, b::Value, _ = 0)
     return @defeq(e, a, b)
+end
+
+# Unit-like Pi codomains and dependent fields are tested under fresh locals.
+function unitliketype(e, ty)::Bool
+    tick!(e)
+    ty = whnf(e, ty)
+    while ispi(e, ty)
+        ty = whnf(e, enter(e, ty, mkvar(e, 0, binderdom(e, ty))))
+    end
+    return unitlikefields(e, ty)
+end
+
+function unitlikefields(e, ty)::Bool
+    h = headval(e, ty)
+    if !(isconst(e, h))
+        return false
+    end
+    st = get(e.structures, constname(e, h), nothing)
+    if isnothing(st)
+        return false
+    end
+    if !(st.eta && nargs(e, ty) == st.nparams)
+        return false
+    end
+    ctor = consttype(e, mkconst(e, st.ctor, constlevels(e, h)))
+    cur = entercontainerparams(e, ctor, arguments(e, ty))
+    return unitliketelescope(e, cur, st.nfields)
+end
+
+function unitliketelescope(e, cur, count)::Bool
+    for _ in 1:count
+        dom = binderdom(e, cur)
+        if !(isprop(e, dom) || unitliketype(e, dom))
+            return false
+        end
+        cur = enter(e, cur, mkvar(e, 0, dom))
+    end
+    return true
+end
+
+# Compare partially applied constructors and recursors pointwise up to saturation.
+function etaarity(e, v)
+    h = headval(e, v)
+    if !(isconst(e, h))
+        return 0
+    end
+    id = constname(e, h)
+    c = get(e.constructors, id, nothing)
+    if !isnothing(c)
+        family, np, nf = c
+        if !(structlike(get(e.structures, family, nothing)))
+            return 0
+        end
+        return np + nf - nargs(e, v)
+    end
+    return recursorarity(e, id, v)
+end
+
+function recursorarity(e, id, v)
+    r = get(e.recursors, id, nothing)
+    if isnothing(r)
+        return 0
+    end
+    if !(length(r.rules) == 1)
+        return 0
+    end
+    family = e.constructors[first(keys(r.rules))][1]
+    if !(r.k || structlike(get(e.structures, family, nothing)))
+        return 0
+    end
+    return r.nparams + r.nmotives + r.nminors + r.nindices + 1 - nargs(e, v)
+end
+
+function partialeta(e, t, s)::Bool
+    if !(max(etaarity(e, t), etaarity(e, s)) > 0)
+        return false
+    end
+    a, b = whnf(e, valuetype(e, t)), whnf(e, valuetype(e, s))
+    if !(ispi(e, a) && ispi(e, b))
+        return false
+    end
+    dom = binderdom(e, a)
+    if !(@defeq(e, dom, binderdom(e, b)))
+        return false
+    end
+    x = binderlocal(e, dom)
+    e.depth += 1
+    result = @defeq(e, applyval(e, t, x), applyval(e, s, x))
+    e.depth -= 1
+    return result
+end
+
+# A positive base raised to any natural exponent cannot be zero.
+function positivepower(e, v)
+    if !(isapp(e, v) && nargs(e, v) == 2)
+        return false
+    end
+    h = apphead(e, v)
+    if !(isconst(e, h) && get(e.native, constname(e, h), :none) == :pow)
+        return false
+    end
+    base = numberhead(e, force(e, argument(e, v, 1)))
+    return !isnothing(base) && base > 0
 end
