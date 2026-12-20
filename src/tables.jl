@@ -198,7 +198,10 @@ function clear!(m::EnvTable)
     m.count = 0
     return nothing
 end
-envhash(head::Value, tail::Env)::UInt64 = mix(UInt64(0xffffffff), word(head) << 32 | word(tail))
+# Pack the two 32-bit handles in record order so an exact match on
+# little-endian machines can compare both with a single load.
+envpair(head::Value, tail::Env) = word(head) | (word(tail) << 32)
+envhash(head::Value, tail::Env)::UInt64 = mix(UInt64(0xffffffff), envpair(head, tail))
 # Return the interned environment or zero, and the slot where it belongs.
 function envlookup(m::EnvTable, envs::Memory{EnvRec}, head::Value, tail::Env)::Tuple{UInt32, Int}
     slots = m.slots
@@ -210,7 +213,7 @@ function envlookup(m::EnvTable, envs::Memory{EnvRec}, head::Value, tail::Env)::T
             return x, i
         end
         r = envs[x]
-        if r.head == head && r.tail == tail
+        if envpair(r.head, r.tail) == envpair(head, tail)
             return x, i
         end
         i = (i & mask) + 1

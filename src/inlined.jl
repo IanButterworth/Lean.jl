@@ -149,6 +149,17 @@ end
     return evalopenmiss(e, env, key, slot)
 end
 
+# Bound variables and open applications have separate evaluation paths.
+# All remaining expressions share this exact-key lookup.
+@cycleinline function evalcached(e, id, env, s)
+    key = EnvKey(id, s, env)
+    h = keyhash(key)
+    known = getvalue(e, Val(:evals), key, h)
+    if !(isnone(known))
+        return known
+    end
+    return evalmiss(e, id, env, s, key, h)
+end
 # The value of expression `id` in a scope; `n` is its node.
 @cycleinline function evaluate(e::ExportEnv, id::Int32, env::Env, sub::Int32, n::Node)::Value
     if n.tag == Bound
@@ -160,13 +171,7 @@ end
     elseif n.tag == App
         return @evalopen(e, id, env, s)
     end
-    key = EnvKey(id, s, env)
-    h = keyhash(key)
-    known = getvalue(e, Val(:evals), key, h)
-    if !(isnone(known))
-        return known
-    end
-    return evalmiss(e, id, env, s, key, h)
+    return @evalcached(e, id, env, s)
 end
 @cycleinline function evaluate(e::ExportEnv, id::Int32, env::Env, sub::Int32)::Value
     n = termnode(e, id)

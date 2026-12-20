@@ -137,7 +137,7 @@ end
     end
     return readszero(body) ? @evaluate(e, arg, env, sub, n) : UNUSED
 end
-@inline function finishpi(e, id, capture, sub, x, n)
+@cycleinline function finishpi(e, id, capture, sub, x, n)
     if n.tag == Bound
         return instbound(e, n.a, capture, x)
     end
@@ -156,7 +156,7 @@ function followpis(e, r, n, x, i, base, env, sub, check)
         x = @spinearg(e, e.exprstack[i], env, sub, check, dom, body)
         i -= 1
         if i == base || body.tag != Pi
-            return finishpi(e, n.b, capture, r.d, x, body), i
+            return @finishpi(e, n.b, capture, r.d, x, body), i
         end
         n = body
     end
