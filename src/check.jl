@@ -6,13 +6,13 @@ function checkgroup!(env, kind, data)
     return matchprimitive!(env, kind, data)
 end
 
-function checkedexport(io::IO)
+function checkstream(io::IO)
     checked = Ref(0)
-    env = readexport(io) do state, kind, data
-        checkgroup!(state, kind, data)
+    readexport(io) do env, kind, data
+        checkgroup!(env, kind, data)
         return checked[] += 1
     end
-    return env, checked[]
+    return checked[]
 end
 
 """
@@ -26,7 +26,7 @@ is read from its current position and left open.
 Invalid or unsupported exports throw a [`Verdict`](@ref).
 """
 function check(io::IO)
-    return onlargestack(() -> last(checkedexport(io)))
+    return onlargestack(() -> checkstream(io))
 end
 
 function check(path::AbstractString)

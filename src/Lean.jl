@@ -1,10 +1,9 @@
 module Lean
 
-using Libdl: Libdl
 using TOML: TOML
 using SHA: sha256
 
-export check, Verdict, @lean_str
+export check, Verdict
 
 """
     Verdict <: Exception
@@ -52,12 +51,6 @@ include("numerals.jl")
 include("fuel_recursion.jl")
 include("primitive_signatures.jl")
 include("check.jl")
-include("project.jl")
-include("native.jl")
-include("frontend.jl")
-include("instances.jl")
-include("tactics.jl")
-include("session.jl")
 include("workload.jl")
 
 end # module Lean
