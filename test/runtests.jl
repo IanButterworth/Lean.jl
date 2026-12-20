@@ -2463,3 +2463,4 @@ end
         @test verdict(header * "\n{\"byteArrayVal\":\"$hex\",\"ie\":0}\n") == code
     end
 end
+include("generations.jl")

@@ -116,6 +116,26 @@ function memoput!(m::TrimWindow, key::Key, h::UInt64, v::UInt32)::Bool
     return false
 end
 
+# Closed judgments survive nursery resets. Open judgments include an
+# environment handle and cannot displace a closed entry. Both generations
+# belong to the value store and must be cleared before handles are reused.
+mutable struct TermCache
+    closed::TrimWindow
+    scoped::TrimWindow
+end
+TermCache(size::Int) = TermCache(TrimWindow(size), TrimWindow(size))
+
+@inline generation(m::TermCache, key::Key) = iszero(key[2]) ? m.closed : m.scoped
+@inline memoget(m::TermCache, key::Key, h::UInt64) = memoget(generation(m, key), key, h)
+@inline function memoput!(m::TermCache, key::Key, h::UInt64, v::UInt32)
+    return memoput!(generation(m, key), key, h, v)
+end
+function clear!(m::TermCache)
+    clear!(m.scoped)
+    return clear!(m.closed)
+end
+recycle!(m::TermCache) = clear!(m)
+
 # The payload stored under the key, or zero.
 function memoget(m::Memo{Entry}, key::Key, h::UInt64)
     return memopayload(m.entries, key, h)

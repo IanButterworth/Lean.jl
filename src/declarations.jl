@@ -19,23 +19,22 @@ function enterparams!(e::ExportEnv, params::Vector{Int32})
 end
 function retained(e::ExportEnv)::Int
     t = e.tables
-    return t.spines.count +
-        length(t.evals) +
-        length(t.envs) +
-        length(t.checked) +
-        length(t.inferred) +
-        length(t.verdicts)
+    return t.spines.count + length(t.envs) + length(t.verdicts) + (e.store.count >> 1)
 end
 # Durable values die together. Clear their caches before recycling handles.
 function resetvalues!(e::ExportEnv)
     clear!(e.tables)
     clear!(e.store)
+    e.nextscoped = SCOPED_INTERVAL
     return nothing
 end
 function startdeclaration!(e::ExportEnv)
     count = retained(e)
     if count > VALUE_RETENTION
         resetvalues!(e)
+    elseif e.store.count >= e.nextscoped
+        renewscoped!(e.tables)
+        e.nextscoped = Int(e.store.count) + SCOPED_INTERVAL
     elseif count > 4 * INITIAL_WINDOWS.agrees && length(e.tables.agrees.entries) == INITIAL_WINDOWS.agrees
         e.tables = widenwindows(e.tables)
     end
@@ -158,17 +157,30 @@ function checkconstantfields!(e::ExportEnv, kind, data)
     id = freshname(e, data)
     entercheckedparams!(e, data)
     ty = term(e, decltype(data))
+    body = kind == "axiom" ? Int32(0) : term(e, declvalue(data))
+    validateconstant!(e, kind, ty, body)
+    e.declarations[id] = Declaration(e.paramsid, ty, kind == "def" ? body : Int32(0), hintheight(data))
+    if kind == "def"
+        certifyop!(e, id)
+    end
+    return nothing
+end
+# Successful checks depend on immutable syntax and the exact universe
+# parameter list. The registration, safety and primitive checks still run.
+function validateconstant!(e, kind, ty, body)
+    key = (nodeword(ty, body), UInt32(e.paramsid))
+    h = keyhash(key)
+    tag = kind == "thm" ? UInt32(1) : kind == "def" ? UInt32(2) : UInt32(3)
+    if memoget(e.validated, key, h) == tag
+        return nothing
+    end
     level = sortof(e, ty, EMPTY, IDSUB, true)
     if kind == "thm" && !ueq(e.universes, level, ZERO)
         reject("theorem type is not a proposition")
     end
-    body = kind == "axiom" ? Int32(0) : term(e, declvalue(data))
     if body != 0
         checkvalue(e, body, ty)
-    end
-    e.declarations[id] = Declaration(e.paramsid, ty, kind == "def" ? body : Int32(0), hintheight(data))
-    if kind == "def"
-        certifyop!(e, id)
+        memoput!(e.validated, key, h, tag)
     end
     return nothing
 end

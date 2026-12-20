@@ -226,7 +226,7 @@ end
 # Semantic caches. Every table can be emptied between declarations without
 # changing a verdict; `resetvalues!` does so when they grow large.
 struct ValueTables
-    evals::Memo{Entry}
+    evals::TermCache
     heads::ScopeWindow
     agrees::ScopeWindow
     closures::ScopeWindow
@@ -243,8 +243,8 @@ struct ValueTables
     failures::Memo{Entry}
     insts::ScopeWindow
     locals::Memo{Entry}
-    checked::Memo{Entry}
-    inferred::Memo{Entry}
+    checked::TermCache
+    inferred::TermCache
     inferagrees::ScopeWindow
 end
 # Capacity, in slots, of every sized table in a `ValueTables`.
@@ -294,7 +294,7 @@ const SCRATCH_SIZES = (
 # The evaluation caches, in the field order of `ValueTables`.
 function evaltables(sizes)
     return (
-        Memo(sizes.evals),
+        TermCache(sizes.evals),
         ScopeWindow(sizes.heads),
         ScopeWindow(sizes.agrees),
         ScopeWindow(sizes.closures),
@@ -316,8 +316,8 @@ function checkingmemos(sizes)
         Memo(sizes.failures),
         ScopeWindow(sizes.insts),
         Memo(sizes.locals),
-        Memo(sizes.checked),
-        Memo(sizes.inferred),
+        TermCache(sizes.checked),
+        TermCache(sizes.inferred),
         ScopeWindow(sizes.inferagrees),
     )
 end
@@ -333,7 +333,19 @@ end
 
 # These four windows contain optional exact-key hits. Discarding them leaves
 # every handle valid, including those in the interning and proof tables.
+const SCOPED_INTERVAL = 8_000_000
+function renewscoped!(t::ValueTables)
+    clear!(t.evals.scoped)
+    clear!(t.checked.scoped)
+    return clear!(t.inferred.scoped)
+end
+
 function widenwindows(t::ValueTables)
+    t.evals.closed = TrimWindow(1 << 22)
+    t.evals.scoped = TrimWindow(1 << 21)
+    t.checked.closed = TrimWindow(1 << 22)
+    t.checked.scoped = TrimWindow(1 << 20)
+    t.inferred.scoped = TrimWindow(1 << 16)
     fields = ntuple(Val(fieldcount(ValueTables))) do i
         name = fieldname(ValueTables, i)
         return haskey(INITIAL_WINDOWS, name) ? ScopeWindow(DURABLE_SIZES[name]) : getfield(t, i)
@@ -522,6 +534,8 @@ Base.@kwdef mutable struct ExportEnv
     const argids::ListTable = ListTable()
     const literals::Vector{String} = String[]
     const numbers::Dict{Int32, Union{UInt64, BigInt}} = Dict()
+    const validated::TrimWindow = TrimWindow(1 << 17)
+    nextscoped::Int = SCOPED_INTERVAL
     const declarations::NameTable{Declaration} = NameTable{Declaration}()
     const recursors::PooledTable{RecInfo} = PooledTable{RecInfo}()
     const structures::NameTable{StructInfo} = NameTable{StructInfo}()
