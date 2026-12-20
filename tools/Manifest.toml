@@ -1,125 +1,125 @@
 # This file is machine-generated - editing it directly is not advised
 
-environment_id = "896ddd54-c8b0-4aae-8541-0f73df7501e2"  # generated
-julia_version = "1.14.0-beta2"
+environment_id = "c90501ae-e4a3-4e37-8adf-edc59ad75d9f"  # generated
+julia_version = "1.14.0-rc1"
 manifest_format = "2.2"
-project_hash = "41e7b055d2e720f180deaebf0b24d45bfda18ae7"
+project_hash = "f4f8a183c8cbf2e7bc3f41b044ae4abc30c4e5bf"
 
 [[deps.ArgTools]]
 uuid = "0dad84c5-d112-42e6-8d28-ef12dabb789f"
 version = "1.2.0"
 
-    [deps.ArgTools.syntax]
-    julia_version = "1.3.0"
+    [deps.ArgTools.julia]
+    edition = "1.13"
 
 [[deps.Artifacts]]
 uuid = "56f22d72-fd6d-98f1-02f0-08ddc0907c33"
 version = "1.11.0"
 
-    [deps.Artifacts.syntax]
-    julia_version = "1.14.0"
+    [deps.Artifacts.julia]
+    edition = "1.14"
 
 [[deps.Base64]]
 uuid = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
 version = "1.11.0"
 
-    [deps.Base64.syntax]
-    julia_version = "1.14.0"
+    [deps.Base64.julia]
+    edition = "1.14"
 
 [[deps.BaseSyntax]]
-git-tree-sha1 = "e24f152240f8ad764c9bea05174ffeba4c4f4815"
-repo-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+git-tree-sha1 = "919d159127a6e821f43ede20d10ca3df87470f83"
+repo-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 repo-subdir = "vendor/BaseSyntax"
 repo-url = "https://github.com/aviatesk/JETLS.jl"
 uuid = "bfd32023-066c-5f76-8dc3-939c60a69aeb"
 version = "0.1.0"
 
-    [deps.BaseSyntax.syntax]
-    julia_version = "1.0.0"
+    [deps.BaseSyntax.julia]
+    edition = "1.13"
 
 [[deps.CRC32c]]
 uuid = "8bf52ea8-c179-5cab-976a-9e18b702a9bc"
 version = "1.11.0"
 
-    [deps.CRC32c.syntax]
-    julia_version = "1.14.0"
+    [deps.CRC32c.julia]
+    edition = "1.14"
 
 [[deps.CodeTracking]]
 deps = ["InteractiveUtils", "REPL", "UUIDs"]
 git-tree-sha1 = "6da9d637da24c57280a0e97800a9d16492b68720"
-repo-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+repo-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 repo-subdir = "vendor/CodeTracking"
 repo-url = "https://github.com/aviatesk/JETLS.jl"
 uuid = "29b28462-3302-58bb-873a-3f58224955cc"
 version = "3.0.2"
 
-    [deps.CodeTracking.syntax]
-    julia_version = "1.10.0"
+    [deps.CodeTracking.julia]
+    edition = "1.13"
 
 [[deps.Compiler]]
-git-tree-sha1 = "630ff71e94cf741c841b72fa2f9f54d78eb8850d"
-repo-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+git-tree-sha1 = "4873a41b9c3a1d63851e14c4db1ba62a383f3e42"
+repo-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 repo-subdir = "vendor/Compiler"
 repo-url = "https://github.com/aviatesk/JETLS.jl"
 uuid = "8499cccf-07fb-5365-ac3a-39ae87615c05"
 version = "0.1.1"
 
-    [deps.Compiler.syntax]
-    julia_version = "1.14.0"
+    [deps.Compiler.julia]
+    edition = "1.14"
 
 [[deps.CompilerSupportLibraries_jll]]
 deps = ["Artifacts", "Libdl"]
 uuid = "e66e0078-7015-5450-92f7-15fbd957f2ae"
-version = "1.5.7+0"
+version = "1.5.8+0"
 
-    [deps.CompilerSupportLibraries_jll.syntax]
-    julia_version = "1.6.0"
+    [deps.CompilerSupportLibraries_jll.julia]
+    edition = "1.13"
 
 [[deps.Dates]]
 deps = ["Printf"]
 uuid = "ade2ca70-3891-5945-98fb-dc099432e06a"
 version = "1.11.0"
 
-    [deps.Dates.syntax]
-    julia_version = "1.14.0"
+    [deps.Dates.julia]
+    edition = "1.14"
 
 [[deps.Downloads]]
 deps = ["ArgTools", "FileWatching", "LibCURL", "NetworkOptions"]
 uuid = "f43a241f-c20a-4ad4-852c-f6b1247861c6"
 version = "1.7.0"
 
-    [deps.Downloads.syntax]
-    julia_version = "1.10.0"
+    [deps.Downloads.julia]
+    edition = "1.13"
 
 [[deps.FileWatching]]
 uuid = "7b1f6079-737a-58dc-b8bc-7a2ca5c1b5ee"
 version = "1.11.0"
 
-    [deps.FileWatching.syntax]
-    julia_version = "1.14.0"
+    [deps.FileWatching.julia]
+    edition = "1.14"
 
 [[deps.Glob]]
 git-tree-sha1 = "8c2d2434d5abb5b44e466091f1385be669a3204d"
-repo-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+repo-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 repo-subdir = "vendor/Glob"
 repo-url = "https://github.com/aviatesk/JETLS.jl"
 uuid = "a6ef924f-2b2c-5d99-b812-8edbc1441234"
 version = "1.5.0"
 
-    [deps.Glob.syntax]
-    julia_version = "1.0.0"
+    [deps.Glob.julia]
+    edition = "1.13"
 
 [[deps.InteractiveUtils]]
 deps = ["Markdown"]
 uuid = "b77e0a4c-d291-57a0-90e8-8db25a27a240"
 version = "1.11.0"
 
-    [deps.InteractiveUtils.syntax]
-    julia_version = "1.14.0"
+    [deps.InteractiveUtils.julia]
+    edition = "1.14"
 
 [[deps.JET]]
 git-tree-sha1 = "16a33f6f48c0ead3d7d9774011a44724dd2fccdb"
-repo-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+repo-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 repo-subdir = "vendor/JET"
 repo-url = "https://github.com/aviatesk/JETLS.jl"
 uuid = "d18a8d2a-b6cf-5b35-ae77-db04d04d451d"
@@ -139,15 +139,15 @@ version = "0.13.7"
     Revise = "d54aa4ff-5f0d-5e64-8d83-7613e0a93f9b"
     Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
-    [deps.JET.syntax]
-    julia_version = "1.12.0"
+    [deps.JET.julia]
+    edition = "1.13"
 
 [[deps.JETLS]]
-git-tree-sha1 = "8505efe667c61cdcfefaf4468cb1ce9e0f6364fb"
-repo-rev = "2026-12-09"
+git-tree-sha1 = "52e420114517b7c6774b2080dc3faa001fa5ccd0"
+repo-rev = "2026-12-18"
 repo-url = "https://github.com/aviatesk/JETLS.jl"
 uuid = "a3b70258-0602-4ee2-b5a6-54c2470400db"
-version = "2026.12.9"
+version = "2026.12.18"
 
     [deps.JETLS.deps]
     BaseSyntax = "bfd32023-066c-5f76-8dc3-939c60a69aeb"
@@ -172,12 +172,12 @@ version = "2026.12.9"
     TOMLSource = "7718a0b2-46c0-5f25-a46d-52644d8fb185"
     TestRunner = "65a77010-ae58-5cc9-8243-71cff1cf0f92"
 
-    [deps.JETLS.syntax]
-    julia_version = "1.12.2"
+    [deps.JETLS.julia]
+    edition = "1.13"
 
 [[deps.JETLSCore]]
-git-tree-sha1 = "dc41c9368c37e9cb52499bc4b2f26f2d33b458d3"
-repo-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+git-tree-sha1 = "9780c736e711f57c53f31554a4e03bb075cfedb6"
+repo-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 repo-subdir = "vendor/JETLSCore"
 repo-url = "https://github.com/aviatesk/JETLS.jl"
 uuid = "8d6afe4c-923b-5912-b63d-b990009c9e74"
@@ -203,36 +203,36 @@ version = "0.1.0"
     Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
     TestRunner = "65a77010-ae58-5cc9-8243-71cff1cf0f92"
 
-    [deps.JETLSCore.syntax]
-    julia_version = "1.12.2"
+    [deps.JETLSCore.julia]
+    edition = "1.13"
 
 [[deps.JSON3]]
 deps = ["Dates", "Mmap", "Parsers", "PrecompileTools", "StructTypes", "UUIDs"]
 git-tree-sha1 = "0ddf2ef471d4cce344c7d10e35aefb652adfa908"
-repo-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+repo-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 repo-subdir = "vendor/JSON3"
 repo-url = "https://github.com/aviatesk/JETLS.jl"
 uuid = "00ac8d46-747e-5902-8e12-fdfc767369c7"
 version = "1.14.4"
 
-    [deps.JSON3.syntax]
-    julia_version = "1.6.0"
+    [deps.JSON3.julia]
+    edition = "1.13"
 
 [[deps.JuliaInterpreter]]
 deps = ["CodeTracking", "InteractiveUtils", "PrecompileTools", "Random"]
 git-tree-sha1 = "d451386da9db2be46aa8d4a428831a460d875c11"
-repo-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+repo-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 repo-subdir = "vendor/JuliaInterpreter"
 repo-url = "https://github.com/aviatesk/JETLS.jl"
 uuid = "87c368a4-672f-5de1-91ff-3cc7fc652fab"
 version = "0.12.4"
 
-    [deps.JuliaInterpreter.syntax]
-    julia_version = "1.10.0"
+    [deps.JuliaInterpreter.julia]
+    edition = "1.13"
 
 [[deps.JuliaLowering]]
-git-tree-sha1 = "ff7030d3add88c0759dbc37ac94ae5f651190712"
-repo-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+git-tree-sha1 = "44fec8f792009b85837f06f370a292c4396934b7"
+repo-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 repo-subdir = "vendor/JuliaLowering"
 repo-url = "https://github.com/aviatesk/JETLS.jl"
 uuid = "7ba39d99-9390-5ff4-b3a7-c9cea37c1861"
@@ -242,194 +242,194 @@ version = "1.0.0-DEV"
     BaseSyntax = "bfd32023-066c-5f76-8dc3-939c60a69aeb"
     JuliaSyntax = "02a177f8-2b16-5240-a0b4-02ed40703cda"
 
-    [deps.JuliaLowering.syntax]
-    julia_version = "1.0.0"
+    [deps.JuliaLowering.julia]
+    edition = "1.13"
 
 [[deps.JuliaSyntax]]
 deps = ["BaseSyntax"]
 git-tree-sha1 = "dc949bcb96a81f7a0e30900bfa6f3b2e54dd4a5b"
-repo-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+repo-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 repo-subdir = "vendor/JuliaSyntax"
 repo-url = "https://github.com/aviatesk/JETLS.jl"
 uuid = "02a177f8-2b16-5240-a0b4-02ed40703cda"
 version = "2.0.0-DEV"
 
-    [deps.JuliaSyntax.syntax]
-    julia_version = "1.10.0"
+    [deps.JuliaSyntax.julia]
+    edition = "1.13"
 [[deps.JuliaSyntax]]
 git-tree-sha1 = "0d4b3dab95018bcf3925204475693d9f09dc45b8"
 registries = "General"
 uuid = "70703baa-626e-46a2-a12c-08ffd08c73b4"
 version = "1.0.2"
 
-    [deps.JuliaSyntax.syntax]
-    julia_version = "1.0.0"
+    [deps.JuliaSyntax.julia]
+    edition = "1.13"
 
 [[deps.JuliaSyntaxHighlighting]]
 deps = ["StyledStrings"]
 uuid = "ac6e5ff7-fb65-4e79-a425-ec3bc9c03011"
 version = "1.13.0"
 
-    [deps.JuliaSyntaxHighlighting.syntax]
-    julia_version = "1.12.0"
+    [deps.JuliaSyntaxHighlighting.julia]
+    edition = "1.13"
 
 [[deps.LSP]]
 deps = ["JSON3", "PrecompileTools", "StructTypes"]
-git-tree-sha1 = "95a473e4527c6eb56cf9809cdc19f7aa952271d7"
-repo-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+git-tree-sha1 = "7d526f1587be4d7f8065f6997c241414a5d421f3"
+repo-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 repo-subdir = "vendor/LSP"
 repo-url = "https://github.com/aviatesk/JETLS.jl"
 uuid = "ba3d5f2d-0240-5843-8ab5-e1c74856c201"
 version = "0.1.0"
 
-    [deps.LSP.syntax]
-    julia_version = "1.13.0"
+    [deps.LSP.julia]
+    edition = "1.13"
 
 [[deps.LibCURL]]
 deps = ["LibCURL_jll", "MozillaCACerts_jll"]
 uuid = "b27032c2-a3e7-50c8-80cd-2d36dbcbfd21"
 version = "1.0.0"
 
-    [deps.LibCURL.syntax]
-    julia_version = "1.3.0"
+    [deps.LibCURL.julia]
+    edition = "1.13"
 
 [[deps.LibCURL_jll]]
 deps = ["Artifacts", "CompilerSupportLibraries_jll", "LibSSH2_jll", "Libdl", "OpenSSL_jll", "Zlib_jll", "Zstd_jll", "nghttp2_jll"]
 uuid = "deac9b47-8bc7-5906-a0fe-35ac56dc84c0"
-version = "8.23.0+0"
+version = "8.24.0+0"
 
-    [deps.LibCURL_jll.syntax]
-    julia_version = "1.11.0"
+    [deps.LibCURL_jll.julia]
+    edition = "1.13"
 
 [[deps.LibGit2]]
-deps = ["LibGit2_jll", "NetworkOptions", "Printf", "SHA"]
+deps = ["LibGit2_jll", "LibSSH2_jll", "NetworkOptions", "Printf", "SHA"]
 uuid = "76f85450-5226-5b5a-8eaa-529ad045b433"
 version = "1.11.0"
 
-    [deps.LibGit2.syntax]
-    julia_version = "1.14.0"
+    [deps.LibGit2.julia]
+    edition = "1.14"
 
 [[deps.LibGit2_jll]]
 deps = ["Artifacts", "CompilerSupportLibraries_jll", "LibSSH2_jll", "Libdl", "OpenSSL_jll", "PCRE2_jll", "Zlib_jll"]
 uuid = "e37daf67-58a4-590a-8e99-b0245dd2ffc5"
-version = "1.9.7+0"
+version = "1.9.8+0"
 
-    [deps.LibGit2_jll.syntax]
-    julia_version = "1.9.0"
+    [deps.LibGit2_jll.julia]
+    edition = "1.13"
 
 [[deps.LibSSH2_jll]]
 deps = ["Artifacts", "CompilerSupportLibraries_jll", "Libdl", "OpenSSL_jll", "Zlib_jll"]
 uuid = "29816b5a-b9ab-546f-933c-edad1886dfa8"
 version = "1.11.104+0"
 
-    [deps.LibSSH2_jll.syntax]
-    julia_version = "1.8.0"
+    [deps.LibSSH2_jll.julia]
+    edition = "1.13"
 
 [[deps.Libdl]]
 uuid = "8f399da3-3557-5675-b5ff-fb832c97cbdb"
 version = "1.11.0"
 
-    [deps.Libdl.syntax]
-    julia_version = "1.14.0"
+    [deps.Libdl.julia]
+    edition = "1.14"
 
 [[deps.Logging]]
 uuid = "56ddb016-857b-54e1-b83d-db4d58db5568"
 version = "1.11.0"
 
-    [deps.Logging.syntax]
-    julia_version = "1.14.0"
+    [deps.Logging.julia]
+    edition = "1.14"
 
 [[deps.LoweredCodeUtils]]
 deps = ["CodeTracking", "Compiler", "JuliaInterpreter", "PrecompileTools"]
 git-tree-sha1 = "bf2d00c04870606300b516aed4ea5e792b57dbb1"
-repo-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+repo-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 repo-subdir = "vendor/LoweredCodeUtils"
 repo-url = "https://github.com/aviatesk/JETLS.jl"
 uuid = "01ede001-ea10-5720-9c31-2e53839707a9"
 version = "3.10.3"
 
-    [deps.LoweredCodeUtils.syntax]
-    julia_version = "1.10.0"
+    [deps.LoweredCodeUtils.julia]
+    edition = "1.13"
 
 [[deps.MacroTools]]
 git-tree-sha1 = "ccf5837dc8f78626174b57873deb9c755ea5ebe7"
-repo-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+repo-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 repo-subdir = "vendor/MacroTools"
 repo-url = "https://github.com/aviatesk/JETLS.jl"
 uuid = "73a1cfca-4736-53e3-b924-35a7291c571e"
 version = "0.5.17"
 
-    [deps.MacroTools.syntax]
-    julia_version = "1.10.0"
+    [deps.MacroTools.julia]
+    edition = "1.13"
 
 [[deps.Markdown]]
 deps = ["Base64", "JuliaSyntaxHighlighting", "StyledStrings"]
 uuid = "d6f4376e-aef5-505a-96c1-9c027394607a"
 version = "1.11.0"
 
-    [deps.Markdown.syntax]
-    julia_version = "1.14.0"
+    [deps.Markdown.julia]
+    edition = "1.14"
 
 [[deps.Mmap]]
 deps = ["Serialization"]
 uuid = "a63ad114-7e13-5084-954f-fe012c677804"
 version = "1.11.0"
 
-    [deps.Mmap.syntax]
-    julia_version = "1.14.0"
+    [deps.Mmap.julia]
+    edition = "1.14"
 
 [[deps.MozillaCACerts_jll]]
 uuid = "14a3606d-f60d-562e-9121-12d972cd8159"
-version = "2026.11.5"
+version = "2026.12.3"
 
-    [deps.MozillaCACerts_jll.syntax]
-    julia_version = "1.14.0"
+    [deps.MozillaCACerts_jll.julia]
+    edition = "1.14"
 
 [[deps.NetworkOptions]]
 uuid = "ca575930-c2e3-43a9-ace4-1e988b2c1908"
 version = "1.3.0"
 
-    [deps.NetworkOptions.syntax]
-    julia_version = "1.12.0"
+    [deps.NetworkOptions.julia]
+    edition = "1.13"
 
 [[deps.OpenSSL_jll]]
 deps = ["Artifacts", "Libdl"]
 uuid = "458c3c95-2e84-50aa-8efc-19380b2a3a95"
-version = "3.5.9+0"
+version = "3.5.1001+0"
 
-    [deps.OpenSSL_jll.syntax]
-    julia_version = "1.6.0"
+    [deps.OpenSSL_jll.julia]
+    edition = "1.13"
 
 [[deps.OrderedCollections]]
 git-tree-sha1 = "abc77e0829948c08ed0dd373f693ead112700078"
-repo-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+repo-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 repo-subdir = "vendor/OrderedCollections"
 repo-url = "https://github.com/aviatesk/JETLS.jl"
 uuid = "64c61135-0f01-5c34-beb9-07fc02084e85"
 version = "2.0.3"
 
-    [deps.OrderedCollections.syntax]
-    julia_version = "1.7.1"
+    [deps.OrderedCollections.julia]
+    edition = "1.13"
 
 [[deps.PCRE2_jll]]
 deps = ["Artifacts", "Libdl"]
 uuid = "efcefdf7-47ab-520b-bdef-62a2eaa19f15"
-version = "10.49.1+0"
+version = "10.50.0"
 
-    [deps.PCRE2_jll.syntax]
-    julia_version = "1.6.0"
+    [deps.PCRE2_jll.julia]
+    edition = "1.13"
 
 [[deps.Parsers]]
 deps = ["Dates", "PrecompileTools", "UUIDs"]
 git-tree-sha1 = "475afbc2c950475f3972e4f2e17df5f0531d8240"
-repo-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+repo-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 repo-subdir = "vendor/Parsers"
 repo-url = "https://github.com/aviatesk/JETLS.jl"
 uuid = "2bf889ff-109e-5fa9-9ba3-339ee07cbe67"
 version = "2.8.11"
 
-    [deps.Parsers.syntax]
-    julia_version = "1.6.0"
+    [deps.Parsers.julia]
+    edition = "1.13"
 
 [[deps.Pkg]]
 deps = ["ArgTools", "Artifacts", "Dates", "Downloads", "FileWatching", "LibGit2", "Libdl", "Logging", "Markdown", "Mmap", "Printf", "Random", "SHA", "Serialization", "TOML", "Tar", "UUIDs", "Zstd_jll", "libpicosat_jll", "p7zip_jll"]
@@ -440,12 +440,12 @@ weakdeps = ["REPL"]
     [deps.Pkg.extensions]
     REPLExt = "REPL"
 
-    [deps.Pkg.syntax]
-    julia_version = "1.12.0"
+    [deps.Pkg.julia]
+    edition = "1.13"
 
 [[deps.PrecompileTools]]
 git-tree-sha1 = "5c6bcf8f92015385deffc3e05252448f94b443e6"
-repo-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+repo-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 repo-subdir = "vendor/PrecompileTools"
 repo-url = "https://github.com/aviatesk/JETLS.jl"
 uuid = "32931bc0-5014-5544-84d5-53636ff9f6c5"
@@ -454,20 +454,20 @@ version = "1.4.0"
     [deps.PrecompileTools.deps]
     Preferences = "cc588e5a-7be0-5224-8a6a-549b21958db9"
 
-    [deps.PrecompileTools.syntax]
-    julia_version = "1.12.0"
+    [deps.PrecompileTools.julia]
+    edition = "1.13"
 
 [[deps.Preferences]]
 deps = ["TOML"]
 git-tree-sha1 = "c82bb259da5f89e9a9089b07b3ccfd142cee79e3"
-repo-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+repo-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 repo-subdir = "vendor/Preferences"
 repo-url = "https://github.com/aviatesk/JETLS.jl"
 uuid = "cc588e5a-7be0-5224-8a6a-549b21958db9"
 version = "1.6.1"
 
-    [deps.Preferences.syntax]
-    julia_version = "1.0.0"
+    [deps.Preferences.julia]
+    edition = "1.13"
 [[deps.Preferences]]
 deps = ["TOML"]
 git-tree-sha1 = "aef1987d90dcc2e2cbd919ad10b2d25bcce4f418"
@@ -475,44 +475,44 @@ registries = "General"
 uuid = "21216c6a-2e73-6563-6e65-726566657250"
 version = "1.6.1"
 
-    [deps.Preferences.syntax]
-    julia_version = "1.0.0"
+    [deps.Preferences.julia]
+    edition = "1.13"
 
 [[deps.Printf]]
 deps = ["Unicode"]
 uuid = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 version = "1.11.0"
 
-    [deps.Printf.syntax]
-    julia_version = "1.14.0"
+    [deps.Printf.julia]
+    edition = "1.14"
 
 [[deps.Profile]]
 deps = ["StyledStrings"]
 uuid = "9abbd945-dff8-562f-b5e8-e1ebf5ef1b79"
 version = "1.11.0"
 
-    [deps.Profile.syntax]
-    julia_version = "1.14.0"
+    [deps.Profile.julia]
+    edition = "1.14"
 
 [[deps.REPL]]
 deps = ["Base64", "Dates", "FileWatching", "InteractiveUtils", "JuliaSyntaxHighlighting", "Markdown", "Sockets", "StyledStrings", "Unicode"]
 uuid = "3fa0cd96-eef1-5676-8a61-b3b8758bbffb"
 version = "1.11.0"
 
-    [deps.REPL.syntax]
-    julia_version = "1.14.0"
+    [deps.REPL.julia]
+    edition = "1.14"
 
 [[deps.Random]]
 deps = ["SHA"]
 uuid = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 version = "1.11.0"
 
-    [deps.Random.syntax]
-    julia_version = "1.14.0"
+    [deps.Random.julia]
+    edition = "1.14"
 
 [[deps.Revise]]
 git-tree-sha1 = "5e5fd9992725713e3a2d73ed161bb9507828a765"
-repo-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+repo-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 repo-subdir = "vendor/Revise"
 repo-url = "https://github.com/aviatesk/JETLS.jl"
 uuid = "d54aa4ff-5f0d-5e64-8d83-7613e0a93f9b"
@@ -531,8 +531,8 @@ version = "3.18.0"
     Serialization = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
     UUIDs = "cf7118a7-6976-5b1a-9a39-7adc72f591a4"
 
-    [deps.Revise.syntax]
-    julia_version = "1.10.0"
+    [deps.Revise.julia]
+    edition = "1.13"
 
 [[deps.Runic]]
 git-tree-sha1 = "ad86c622acd496229942d82dafae66ba39281310"
@@ -544,88 +544,88 @@ version = "1.13.0"
     JuliaSyntax = "70703baa-626e-46a2-a12c-08ffd08c73b4"
     Preferences = "21216c6a-2e73-6563-6e65-726566657250"
 
-    [deps.Runic.syntax]
-    julia_version = "1.10.0"
+    [deps.Runic.julia]
+    edition = "1.13"
 
 [[deps.SHA]]
 uuid = "ea8e919c-243c-51af-8825-aaa63cd721ce"
 version = "1.13.0"
 
-    [deps.SHA.syntax]
-    julia_version = "1.0.0"
+    [deps.SHA.julia]
+    edition = "1.13"
 
 [[deps.Serialization]]
 uuid = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
 version = "1.11.0"
 
-    [deps.Serialization.syntax]
-    julia_version = "1.14.0"
+    [deps.Serialization.julia]
+    edition = "1.14"
 
 [[deps.Sockets]]
 uuid = "6462fe0b-24de-5631-8697-dd941f90decc"
 version = "1.11.0"
 
-    [deps.Sockets.syntax]
-    julia_version = "1.14.0"
+    [deps.Sockets.julia]
+    edition = "1.14"
 
 [[deps.StructTypes]]
 deps = ["Dates", "UUIDs"]
 git-tree-sha1 = "8e724244965fef81bad850a64f242ecd979849a1"
-repo-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+repo-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 repo-subdir = "vendor/StructTypes"
 repo-url = "https://github.com/aviatesk/JETLS.jl"
 uuid = "66bcceda-d870-5865-93dd-65803322e79e"
 version = "1.11.1"
 
-    [deps.StructTypes.syntax]
-    julia_version = "1.6.0"
+    [deps.StructTypes.julia]
+    edition = "1.13"
 
 [[deps.StyledStrings]]
 uuid = "f489334b-da3d-4c2e-b8f0-e476e12c162b"
 version = "1.13.0"
 
-    [deps.StyledStrings.syntax]
-    julia_version = "1.11.0"
+    [deps.StyledStrings.julia]
+    edition = "1.13"
 
 [[deps.TOML]]
 deps = ["Dates"]
 uuid = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 version = "1.0.3"
 
-    [deps.TOML.syntax]
-    julia_version = "1.6.0"
+    [deps.TOML.julia]
+    edition = "1.13"
 
 [[deps.TOMLSource]]
 deps = ["Dates", "PrecompileTools", "TOML"]
-git-tree-sha1 = "709eba1987eec993f40049ee099d8a9df1f7ca7f"
-repo-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+git-tree-sha1 = "78aca4c3138ce714e792da3f2de0dfe8191d7f0d"
+repo-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 repo-subdir = "vendor/TOMLSource"
 repo-url = "https://github.com/aviatesk/JETLS.jl"
 uuid = "7718a0b2-46c0-5f25-a46d-52644d8fb185"
 version = "0.1.0"
 
-    [deps.TOMLSource.syntax]
-    julia_version = "1.12.0"
+    [deps.TOMLSource.julia]
+    edition = "1.13"
 
 [[deps.Tar]]
 deps = ["ArgTools", "SHA"]
 uuid = "a4e569a6-e804-4fa4-b0f3-eef7a1d5b13e"
 version = "1.10.0"
 
-    [deps.Tar.syntax]
-    julia_version = "1.3.0"
+    [deps.Tar.julia]
+    edition = "1.13"
 
 [[deps.Test]]
 deps = ["InteractiveUtils", "Logging", "Random", "Serialization"]
 uuid = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 version = "1.11.0"
 
-    [deps.Test.syntax]
-    julia_version = "1.14.0"
+    [deps.Test.julia]
+    edition = "1.14"
 
 [[deps.TestRunner]]
-git-tree-sha1 = "46a59d4cfd26d50b0c43f08a8240c31f556399d1"
-repo-rev = "fd93747158b92a429975de5ac910f9abe1b7ed15"
+git-tree-sha1 = "e089d8b2bf1265282c15d9d2ab832a0c95e58d44"
+repo-rev = "48428533a059ccc1c1e57bca317f8ad628386eb8"
 repo-subdir = "vendor/TestRunner"
 repo-url = "https://github.com/aviatesk/JETLS.jl"
 uuid = "65a77010-ae58-5cc9-8243-71cff1cf0f92"
@@ -642,63 +642,63 @@ version = "0.1.0"
     PrecompileTools = "32931bc0-5014-5544-84d5-53636ff9f6c5"
     Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
-    [deps.TestRunner.syntax]
-    julia_version = "1.12.0"
+    [deps.TestRunner.julia]
+    edition = "1.13"
 
 [[deps.UUIDs]]
 deps = ["Random", "SHA"]
 uuid = "cf7118a7-6976-5b1a-9a39-7adc72f591a4"
 version = "1.11.0"
 
-    [deps.UUIDs.syntax]
-    julia_version = "1.14.0"
+    [deps.UUIDs.julia]
+    edition = "1.14"
 
 [[deps.Unicode]]
 uuid = "4ec0a83e-493e-50e2-b9ac-8f72acf5a8f5"
 version = "1.11.0"
 
-    [deps.Unicode.syntax]
-    julia_version = "1.14.0"
+    [deps.Unicode.julia]
+    edition = "1.14"
 
 [[deps.Zlib_jll]]
 deps = ["Libdl"]
 uuid = "83775a58-1f1d-513f-b197-d71354ab007a"
 version = "1.3.2+0"
 
-    [deps.Zlib_jll.syntax]
-    julia_version = "1.6.0"
+    [deps.Zlib_jll.julia]
+    edition = "1.13"
 
 [[deps.Zstd_jll]]
 deps = ["CompilerSupportLibraries_jll", "Libdl"]
 uuid = "3161d3a3-bdf6-5164-811a-617609db77b4"
 version = "1.6.0+1"
 
-    [deps.Zstd_jll.syntax]
-    julia_version = "1.6.0"
+    [deps.Zstd_jll.julia]
+    edition = "1.13"
 
 [[deps.libpicosat_jll]]
 deps = ["Artifacts", "Libdl"]
 uuid = "6b231c3b-13f8-5ced-86ae-8860c7f75d86"
 version = "965.0.3+0"
 
-    [deps.libpicosat_jll.syntax]
-    julia_version = "1.6.0"
+    [deps.libpicosat_jll.julia]
+    edition = "1.13"
 
 [[deps.nghttp2_jll]]
 deps = ["Artifacts", "CompilerSupportLibraries_jll", "Libdl"]
 uuid = "8e850ede-7688-5339-a07c-302acd2aaf8d"
 version = "1.70.0+0"
 
-    [deps.nghttp2_jll.syntax]
-    julia_version = "1.11.0"
+    [deps.nghttp2_jll.julia]
+    edition = "1.13"
 
 [[deps.p7zip_jll]]
 deps = ["Artifacts", "CompilerSupportLibraries_jll", "Libdl"]
 uuid = "3f19e933-33d8-53b3-aaab-bd5110c3b7a0"
 version = "17.8.5+0"
 
-    [deps.p7zip_jll.syntax]
-    julia_version = "1.6.0"
+    [deps.p7zip_jll.julia]
+    edition = "1.13"
 
 [registries.General]
 url = "https://github.com/JuliaRegistries/General.git"

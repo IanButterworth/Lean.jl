@@ -773,6 +773,23 @@ end
     @test eq(natlit(2048 + 7), chain(2048, plus(natlit(3), natlit(4)))) == 0
 end
 
+@testset "conversion of left-associated applications" begin
+    function sumchain(term, base = symbol(:x))
+        return function (x, ids)
+            value = base(x, ids)
+            head = econst!(x, ids.add)
+            for _ in 1:1024
+                value = eapp!(x, head, value, term(x, ids))
+            end
+            return value
+        end
+    end
+    left = sumchain(natlit(1))
+    @test equal(NATLINES, left, sumchain(succ(zero()))) == 0
+    @test equal(NATLINES, left, sumchain(natlit(2))) == 1
+    @test equal(NATLINES, left, sumchain(natlit(1), symbol(:y))) == 1
+end
+
 @testset "natural-number offsets over a symbolic base" begin
     eq(a, b; kw...) = equal(NATLINES, a, b; kw...)
     x, y = symbol(:x), symbol(:y)

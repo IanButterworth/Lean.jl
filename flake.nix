@@ -7,10 +7,10 @@
       # The official Julia 1.14 binaries, packaged the way nixpkgs packages released ones.
       julia = pkgs:
         (pkgs.callPackage (import "${nixpkgs}/pkgs/development/compilers/julia/generic-bin.nix" {
-          version = "1.14.0-beta2";
+          version = "1.14.0-rc1";
           sha256 = {
-            aarch64-linux = "sha256-B+QX8UyEssMn6zk+MsfxF6mBFj2vhsjZQgYOZaCjD+I=";
-            x86_64-linux = "sha256-b5LCluH1V0X9qtuvWTIGrj05z5hoQ6cVOjFEmCV/zEo=";
+            aarch64-linux = "sha256-MrILXME6W3prGTM+T4NpVbk7PcM2JNyMl3ali7NTDP8=";
+            x86_64-linux = "sha256-OBwiToqjrlfrGb1gz0fhiHqs9NG59a6SclWRaxumQl0=";
           };
         }) { }).overrideAttrs { doInstallCheck = false; };
       forSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});

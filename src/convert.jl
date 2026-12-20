@@ -504,6 +504,29 @@ function sameheadconsts(e::ExportEnv, t::Value, s::Value)::Bool
     end
     return true
 end
+# Compare long left-associated applications from their shared base outwards.
+# Each right argument then gets its own conversion check. Failure only means
+# the caller must fall back to probing or unfolding the original terms.
+function foldcongruent(e, t, s)::Bool
+    head = apphead(e, t)
+    pairs = Tuple{Value, Value}[]
+    while t != s
+        if !(binaryapp(e, t, head) && binaryapp(e, s, head))
+            return false
+        end
+        tick!(e)
+        push!(pairs, (argument(e, t, 2), argument(e, s, 2)))
+        t, s = argument(e, t, 1), argument(e, s, 1)
+    end
+    for (a, b) in Iterators.reverse(pairs)
+        if !(@defeq(e, a, b))
+            return false
+        end
+    end
+    return true
+end
+binaryapp(e, v, head) = isapp(e, v) && nargs(e, v) == 2 && apphead(e, v) == head
+
 function probeargs(e::ExportEnv, t::Value, s::Value)::Bool
     key = orderedpair(t, s)
     h = keyhash(key)
@@ -513,7 +536,7 @@ function probeargs(e::ExportEnv, t::Value, s::Value)::Bool
     end
     if e.probefuel >= 0
         return @argseq(e, t, s)
-    elseif cachedunary(e, t, s)
+    elseif cachedunary(e, t, s) || (e.samefuel <= 0 && foldcongruent(e, t, s))
         return true
     end
     if e.fuel > 1 && probeskipped(e, constname(e, apphead(e, t))) && boundedunfoldcompare(e, t, s)
