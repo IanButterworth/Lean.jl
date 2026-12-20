@@ -39,21 +39,8 @@ function outoffuel(e::ExportEnv)
     return decline("conversion step limit")
 end
 
-function whnfcore(e::ExportEnv, v::Value)::Value
-    k = kind(e, v)
-    if k == KAPP
-        return appcore(e, v)
-    end
-    if k == KPROJ
-        return projcore(e, v)
-    end
-    if k == KDELAYED
-        return whnfcore(e, @force(e, v))
-    end
-    return v
-end
 # The reduct of an application headed by a recursor or a projection, or NONE.
-function appstep(e::ExportEnv, head::Value, v::Value)::Value
+@cycleinline function appstep(e::ExportEnv, head::Value, v::Value)::Value
     k = kind(e, head)
     if k == KCONST
         return reducerec(e, head, v)
@@ -64,17 +51,30 @@ function appstep(e::ExportEnv, head::Value, v::Value)::Value
     end
     return NONE
 end
-function appcore(e::ExportEnv, v::Value)::Value
+@cycleinline function appcore(e::ExportEnv, v::Value)::Value
     known = getcore(e, v)
     if !(isnone(known))
         return known
     end
-    step = appstep(e, apphead(e, v), v)
+    step = @appstep(e, apphead(e, v), v)
     result = isnone(step) ? v : whnfcore(e, step)
     if !(e.nomemo)
         setcore!(e, v, result)
     end
     return result
+end
+function whnfcore(e::ExportEnv, v::Value)::Value
+    k = kind(e, v)
+    if k == KAPP
+        return @appcore(e, v)
+    end
+    if k == KPROJ
+        return projcore(e, v)
+    end
+    if k == KDELAYED
+        return whnfcore(e, @force(e, v))
+    end
+    return v
 end
 function projcore(e::ExportEnv, v::Value)::Value
     known = getcore(e, v)

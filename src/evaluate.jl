@@ -209,7 +209,7 @@ end
 # Keep only the slots expression `id` reads, so closures that agree on them
 # share one environment. Unread slots below the deepest read hold UNUSED.
 function trim(e::ExportEnv, env::Env, id::Int32)::Env
-    support = nodesupport(@inbounds e.nodes[id])
+    support = nodesupport(termnode(e, id))
     if support == 0
         return EMPTY
     end
@@ -292,7 +292,7 @@ function evalkey(n::Node, id::Int32, env::Env, sub::Int32)
 end
 @cycleinline function closure(e::ExportEnv, n::Node, env::Env, sub::Int32, pi::Bool)::Value
     dom = pi ? @evaluate(e, n.a, env, sub) : delayed(e, n.a, env, sub)
-    parent = (pi && nodesupport(@inbounds e.nodes[n.b]) <= 1) ? EMPTY : env
+    parent = (pi && nodesupport(termnode(e, n.b)) <= 1) ? EMPTY : env
     return mkbinder(e, pi, false, n.b, dom, parent, sub)
 end
 
@@ -308,7 +308,7 @@ end
         return mkproj(e, n.a, n.b, @evaluate(e, n.c, env, sub))
     end
     if n.tag == LetTerm
-        value = readszero(@inbounds e.nodes[n.c]) ? @evaluate(e, n.b, env, sub) : UNUSED
+        value = readszero(termnode(e, n.c)) ? @evaluate(e, n.b, env, sub) : UNUSED
         return @evaluate(e, n.c, pushenv(e, env, value), sub)
     end
     if n.tag == Annot
@@ -334,7 +334,7 @@ end
 
 # `env` and `sub` are already normalized for this expression's support.
 @noinline function evalmiss(e::ExportEnv, id::Int32, env::Env, sub::Int32, key::Key, h::UInt64)::Value
-    n = @inbounds e.nodes[id]
+    n = termnode(e, id)
     if !(isclosed(n) || !isempty(env))
         reject("free de Bruijn index")
     end
@@ -402,11 +402,11 @@ end
 const ITE_PROBE = 128
 @noinline function evalite(e::ExportEnv, n::Node, env::Env, sub::Int32)::Value
     elsenode = n
-    thennode = @inbounds e.nodes[elsenode.a]
-    instnode = @inbounds e.nodes[thennode.a]
-    condnode = @inbounds e.nodes[instnode.a]
-    typenode = @inbounds e.nodes[condnode.a]
-    head = @inbounds e.nodes[typenode.a]
+    thennode = termnode(e, elsenode.a)
+    instnode = termnode(e, thennode.a)
+    condnode = termnode(e, instnode.a)
+    typenode = termnode(e, condnode.a)
+    head = termnode(e, typenode.a)
     if !(head.tag == ConstTerm && head.a == e.ite[1])
         return NONE
     end
@@ -500,12 +500,13 @@ end
     base = pushargs!(e, k)
     i = base + k
     while i > base
-        x = @evalarg(e, n, env, sub)
+        app = termnode(e, id)
+        id = app.a
+        x = @evalarg(e, app, env, sub)
         @inbounds e.store.args[i] = x
         i -= 1
-        id = n.a
-        n = @inbounds e.nodes[id]
     end
+    n = termnode(e, id)
     if n.tag == ConstTerm
         return extendspine(e, evalconsthead(e, id, n, sub), nothing, INPOOL, base + 1, base + k)
     end
@@ -514,7 +515,7 @@ end
 # A single operand can stay off the stack even when the head reduces to a lambda.
 @cycleinline function evalone(e, n, env, sub)
     x = @evalarg(e, n, env, sub)
-    head = @inbounds e.nodes[n.a]
+    head = termnode(e, n.a)
     if head.tag == ConstTerm
         return constspine(e, evalconsthead(e, n.a, head, sub), (x,))
     end
@@ -523,8 +524,8 @@ end
 # Keep both operands off the stack for a constant head. Other heads may
 # consume several arguments at once, so leave them to the ordinary evaluator.
 @cycleinline function evalpair(e, n, env, sub)
-    inner = @inbounds e.nodes[n.a]
-    head = @inbounds e.nodes[inner.a]
+    inner = termnode(e, n.a)
+    head = termnode(e, inner.a)
     if head.tag != ConstTerm
         return NONE
     end
@@ -534,7 +535,7 @@ end
 end
 # Evaluate the arguments outermost first, each into its source position.
 @cycleinline function evalspine(e::ExportEnv, id::Int32, env::Env, sub::Int32)::Value
-    n = @inbounds e.nodes[id]
+    n = termnode(e, id)
     len = shortspinelength(n)
     if len == 1
         return @evalone(e, n, env, sub)
@@ -552,7 +553,9 @@ end
     return @evalspinerun(e, id, n, env, sub, len)
 end
 
-@noinline function evalopenmiss(e::ExportEnv, id::Int32, env::Env, sub::Int32, key::UInt64, h::UInt64)::Value
+# The key already carries the expression and universe substitution.
+@noinline function evalopenmiss(e::ExportEnv, env::Env, key::UInt64, slot::Int)::Value
+    id, sub = (key >> 32) % Int32, key % Int32
     if isempty(env)
         reject("free de Bruijn index")
     end
@@ -562,7 +565,7 @@ end
         tick!(e)
         @evalspine(e, id, env, sub)
     end
-    scopeput!(table(e, Val(:agrees)), key, h, UInt64(word(env)) << 32 | word(v))
+    @inbounds e.tables.agrees.entries[slot] = ScopeSlot(key, word(env) << 32 | word(v))
     return v
 end
 
@@ -570,12 +573,12 @@ end
     k = 0
     while n.tag == App
         k += 1
-        n = @inbounds e.nodes[n.a]
+        n = termnode(e, n.a)
     end
     return k
 end
 function delayed(e::ExportEnv, id::Int32, env::Env, sub::Int32)::Value
-    n = @inbounds e.nodes[id]
+    n = termnode(e, id)
     if n.tag in (SortTerm, ConstTerm, Bound)
         return @evaluate(e, id, env, sub)
     end
@@ -593,7 +596,7 @@ end
 # Instantiate a closure with an argument.
 @cycleinline function enter(e::ExportEnv, b::Value, arg::Value)::Value
     r = rec(e, b)
-    n = @inbounds e.nodes[r.a]
+    n = termnode(e, r.a)
     parent = Env(r.c)
     if !r.typed && n.tag == Bound
         return instbound(e, n.a, parent, arg)
@@ -607,7 +610,7 @@ instbound(e::ExportEnv, i::Int32, env::Env, arg::Value)::Value = iszero(i) ? arg
     if r.typed
         return @enter(e, p, arg)
     end
-    n = @inbounds e.nodes[r.a]
+    n = termnode(e, r.a)
     if !readszero(n)
         v = isclosed(n) ? @evaluate(e, r.a, EMPTY, r.d) : @enter(e, p, UNUSED)
         return setcore!(e, p, v)
@@ -685,7 +688,7 @@ end
     body = r.a
     env = Env(r.c)
     while true
-        n = @inbounds e.nodes[body]
+        n = termnode(e, body)
         if n.tag == Bound
             return instbound(e, n.a, env, argat(e, pool, i)), i + 1
         end
@@ -862,7 +865,7 @@ function poolspineargs(e::ExportEnv, r::Union{Nothing, Rec}, i::Int, hi::Int)
 end
 
 # Reserve storage for the complete argument list and report its bounds and openness.
-function storespineargs!(e::ExportEnv, r::Union{Nothing, Rec}, k::Int, pool, i::Int, hi::Int)
+@inline function storespineargs!(e::ExportEnv, r::Union{Nothing, Rec}, k::Int, pool, i::Int, hi::Int)
     k = isnothing(r) ? 0 : k
     if pool && k == 0
         return poolspineargs(e, r, i, hi)

@@ -327,3 +327,52 @@ end
         @test (r.a, r.b, r.c, r.d) == (1, 2, 3, typemin(Int32))
     end
 end
+
+@testset "dense application digit boundaries" begin
+    p = K.T_APP.len + 1
+    for a in (0, 9, 10, 123, 1234, 12345, 123456, 1234567, 99999999), f in (0, 1, 10, 9999999, 99999999)
+        buf = denseblock(apptext(99999999, f, a))
+        GC.@preserve buf begin
+            base = pointer(buf)
+            @test K.densefields(base, p) == K.appfields(base, p)
+            @test K.densefields(base, p)[1:2] == (a, f)
+        end
+    end
+    text = apptext(100000, 99999, 12345)
+    for bad in ("012345", "+12345", "12 45", "１２３４５", "", "12\x0045", "1234\xff")
+        for number in ("12345", "99999")
+            buf = denseblock(replace(text, number => bad))
+            GC.@preserve buf @test K.densefields(pointer(buf), p) == (0, 0, 0)
+        end
+    end
+    for name in ("fn", "ie")
+        buf = denseblock(replace(text, name => uppercase(name)))
+        GC.@preserve buf @test K.densefields(pointer(buf), p) == (0, 0, 0)
+    end
+end
+
+@testset "prefix saturation preserves neighbouring fields" begin
+    e = densefixture()
+    bytes = denseblock(apptext(100000) * apptext(100001, 100000, 100000))
+    @test K.importblock!(K.checkgroup!, e, bytes, length(bytes) - K.BLOCK_PAD, 0) == 2
+    before = e.nodes[end]
+    i = length(e.nodes)
+    for count in (1, 2, 2, 2)
+        K.recordprefix!(e, i, e.nodes[i])
+        @test e.nodes[i] === K.Node(K.App, before.flags, before.packed + UInt16(count), before.a, before.b, before.c)
+    end
+    @test e.nodes[end].a == e.nodes[end].b == 100001
+    @test !K.inenv(Int32(-1), typemax(Int32))
+    @test !K.inenv(Int32(1), Int32(1))
+    @test K.inenv(Int32(0), Int32(1))
+end
+
+@testset "primitive fingerprint encoding" begin
+    for n in (0, 1, 9, 10, 99, 100, 255, 1024)
+        s = repeat("x", n)
+        @test K.fingerprintkey(s) == "s$n:$s"
+        @test K.fingerprintkey(fill(nothing, n)) == "[$n:" * repeat("n", n)
+    end
+    @test K.fingerprintkey(("α", Int32(-42), true, false, nothing)) == "[5:s2:αi-42;t;f;n"
+    @test collect(K.FINGERPRINT_TAGS) == [string(t) for t in instances(K.TermTag)]
+end

@@ -106,11 +106,29 @@ end
 
 # Tag values and delimit variable-length fields so fingerprints do not depend
 # on the textual representation of an export or the ordering of its objects.
+function writelength(io, n::Int)
+    if n < 10
+        write(io, 0x30 + (n % UInt8))
+    elseif n < 100
+        hi, lo = divrem(n, 10)
+        write(io, 0x30 + (hi % UInt8))
+        write(io, 0x30 + (lo % UInt8))
+    else
+        print(io, n)
+    end
+    return write(io, UInt8(':'))
+end
 function writefingerprint(io, x::AbstractString)
-    return print(io, 's', ncodeunits(x), ':', x)
+    write(io, UInt8('s'))
+    writelength(io, ncodeunits(x))
+    write(io, x)
+    return nothing
 end
 function writefingerprint(io, x::Integer)
-    return print(io, 'i', x, ';')
+    write(io, UInt8('i'))
+    print(io, x)
+    write(io, UInt8(';'))
+    return nothing
 end
 function writefingerprint(io, x::Float64)
     return print(io, 'f', bitstring(x))
@@ -122,7 +140,8 @@ function writefingerprint(io, ::Nothing)
     return print(io, 'n')
 end
 function writefingerprint(io, values::Union{Tuple, AbstractVector})
-    print(io, '[', length(values), ':')
+    write(io, UInt8('['))
+    writelength(io, length(values))
     for value in values
         writefingerprint(io, value)
     end
@@ -243,13 +262,17 @@ function fingerprintbindingfields(c::FingerprintContext, n)
     return throw(UnmatchedPrimitive())
 end
 
+# Term tags are a dense zero-based enum. Their canonical names are
+# independent of the declaration and the order of the input.
+const FINGERPRINT_TAGS = map(string, instances(TermTag))
+
 function fingerprintexpr(c::FingerprintContext, id)::String
     return get!(c.terms, id) do
         n = c.env.nodes[id]
         if n.tag == Annot
             return fingerprintexpr(c, n.a)
         end
-        return digest((string(n.tag), fingerprintexprfields(c, n)))
+        return digest((FINGERPRINT_TAGS[Int(n.tag) + 1], fingerprintexprfields(c, n)))
     end
 end
 

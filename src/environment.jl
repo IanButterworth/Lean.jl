@@ -10,6 +10,10 @@ struct Node
     b::Int32
     c::Int32
 end
+# Syntax IDs were validated at import. Use a zero-extended array subscript.
+@inline termnode(e, id::Int32) = @inbounds e.nodes[id % UInt32]
+@inline termnode(e, id::Integer) = @inbounds e.nodes[id]
+
 function Node(tag, flags, a, b, c)
     return Node(tag, flags, 0, a, b, c)
 end
@@ -498,7 +502,9 @@ Base.@kwdef mutable struct ExportEnv
     const nameids::ExportIDs = ExportIDs()
     const levelids::ExportIDs = ExportIDs()
     const termids::ExportIDs = ExportIDs()
-    const masks::Vector{UInt64} = UInt64[]
+    # Keep the load local to an agreement check. Hoisting this array across
+    # recursive operand evaluation would require an extra GC root per call.
+    masks::Vector{UInt64} = UInt64[]
     # Supports of the rare expressions whose support saturates `Node.packed`.
     const widesupports::Dict{Int32, Int32} = Dict{Int32, Int32}()
     const nodes::Vector{Node} = Node[]

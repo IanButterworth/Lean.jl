@@ -350,6 +350,58 @@ end
     return true
 end
 
+# A block always has at least 64 readable bytes of padding. In this run a
+# pair of dense references plus both separators occupies at most 29 bytes.
+@static if Sys.ARCH === :x86_64 && isdefined(Base, Symbol("@cpu_supports"))
+    const NONDIGIT_IR = raw"""
+    %bytes = load <32 x i8>, ptr %0, align 1
+    %shifted = add <32 x i8> %bytes, %1
+    %flags = icmp sgt <32 x i8> %shifted, %2
+    %mask = bitcast <32 x i1> %flags to i32
+    ret i32 %mask
+    """
+    # Adding 80 sends ASCII 0..9 to the signed byte interval -128..-119.
+    @inline function nondigits32(ptr::Ptr{UInt8})
+        bias = ntuple(_ -> VecElement(Int8(80)), Val(32))
+        last = ntuple(_ -> VecElement(Int8(-119)), Val(32))
+        return Base.llvmcall(NONDIGIT_IR, UInt32, Tuple{Ptr{UInt8}, typeof(bias), typeof(last)}, ptr, bias, last)
+    end
+    @inline function densefields(base, p)
+        if Base.@cpu_supports x86_64 avx2
+            return maskedfields(base, p, nondigits32(base + (p - 1)))
+        end
+        return appfields(base, p)
+    end
+else
+    densefields(base, p) = appfields(base, p)
+end
+
+# The first non-digit of each field locates its separator. Match all
+# separator bytes and reject leading zeroes before assembling a number.
+@inline function maskedfields(base, p, mask)
+    na = trailing_zeros(mask)
+    if !(1 <= na <= 8 && shorttoken(base, p + na, T_FN))
+        return 0, 0, 0
+    end
+    q = p + na + T_FN.len
+    nf = trailing_zeros(mask >> (na + T_FN.len))
+    if !(1 <= nf <= 8 && shorttoken(base, q + nf, T_IE))
+        return 0, 0, 0
+    end
+    x, y = load64(base + p - 1), load64(base + q - 1)
+    if (na > 1 && x & 0xff == 0x30) || (nf > 1 && y & 0xff == 0x30)
+        return 0, 0, 0
+    end
+    a = swardigits((x & DIGIT_BITS) << ((-8na) & 63))
+    f = swardigits((y & DIGIT_BITS) << ((-8nf) & 63))
+    return a, f, q + nf + T_IE.len
+end
+
+# Only the single-word delimiters T_FN and T_IE occur within a dense pair.
+@inline function shorttoken(base, p, t)
+    return ((load64(base + (p - 1)) ⊻ t.words[1]) & t.masks[1]) == 0
+end
+
 # Consume at most the reserved slots. Leave all irregular records, including
 # wide supports and sparse references, to the normal single-record path.
 @inline function fillapps!(e, base, p, last, id, limit)
@@ -357,7 +409,7 @@ end
         if !hastoken(base, p, T_APP)
             break
         end
-        arg, fn, start = appfields(base, p + T_APP.len)
+        arg, fn, start = densefields(base, p + T_APP.len)
         if start == 0 || max(arg, fn) >= id
             break
         end

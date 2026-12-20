@@ -11,19 +11,23 @@ end
 # Bounded recent scopes: collisions evict, but a hit matches the full key.
 struct ScopeWindow
     entries::Memory{ScopeSlot}
+    mask::UInt64
 end
 function ScopeWindow(n::Int)
-    return ScopeWindow(zeromemory(ScopeSlot, n))
+    return ScopeWindow(zeromemory(ScopeSlot, n), UInt64(n - 1))
 end
+# A window is fixed for the lifetime of a declaration. Its slot survives
+# recursive calls, though the contents may have been evicted.
+@inline scopeslot(m::ScopeWindow, h::UInt64) = (h & m.mask) % Int + 1
 function clear!(m::ScopeWindow)
     return (zerofill!(m.entries); nothing)
 end
 function memoget(m::ScopeWindow, key::UInt64, h::UInt64)::UInt64
-    x = @inbounds m.entries[Int(h & (length(m.entries) - 1)) + 1]
+    x = @inbounds m.entries[scopeslot(m, h)]
     return x.key == key ? x.val : UInt64(0)
 end
 function scopeput!(m::ScopeWindow, key::UInt64, h::UInt64, v::UInt64)
-    @inbounds m.entries[Int(h & (length(m.entries) - 1)) + 1] = ScopeSlot(key, v)
+    @inbounds m.entries[scopeslot(m, h)] = ScopeSlot(key, v)
     return nothing
 end
 mutable struct Memo{S <: Union{Entry, ScopeSlot}}

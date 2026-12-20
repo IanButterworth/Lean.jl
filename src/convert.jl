@@ -56,21 +56,6 @@ function sameconversion(e::ExportEnv, a::Value, b::Value)::Bool
     e.samefuel -= 1
     return @samespine(e, ra, rb, true)
 end
-function sameconversionarg(e::ExportEnv, a::Value, b::Value)::Bool
-    if !(isapp(e, a) && isapp(e, b))
-        return same(e, a, b)
-    end
-    if e.samefuel <= 0
-        return false
-    end
-    key = orderedpair(a, b)
-    if getflag(e, Val(:verdicts), key, keyhash(key)) == 1
-        e.samefuel -= 1
-        return true
-    end
-    return sameconversion(e, a, b)
-end
-
 # Bounded structural equality. False means unknown.
 function same(e::ExportEnv, a::Value, b::Value)::Bool
     if a == b
@@ -211,6 +196,17 @@ function defeqstuck(e::ExportEnv, t::Value, s::Value)::Bool
 end
 # Answers of the partial tests below: -1 for unknown, else 0 or 1.
 answer(r::Bool)::Int = Int(r)
+@cycleinline function quickrec(e::ExportEnv, t::Value, s::Value)::Int
+    rt, rs = rec(e, t), rec(e, s)
+    k = rt.kind
+    if k == KBINDER && rs.kind == KBINDER && rt.pi == rs.pi
+        return answer(defeqbinder(e, t, s))
+    end
+    if !(k == rs.kind)
+        return (isnat(e, t) && isnat(e, s)) ? answer(samenat(e, t, s)) : -1
+    end
+    return quicklit(e, t, s, rt, rs, k)
+end
 function quick(e::ExportEnv, t::Value, s::Value)::Int
     if t == s
         return 1
@@ -221,18 +217,7 @@ function quick(e::ExportEnv, t::Value, s::Value)::Int
     if isdelayed(e, s)
         return quick(e, t, @force(e, s))
     end
-    return quickrec(e, t, s)
-end
-function quickrec(e::ExportEnv, t::Value, s::Value)::Int
-    rt, rs = rec(e, t), rec(e, s)
-    k = rt.kind
-    if k == KBINDER && rs.kind == KBINDER && rt.pi == rs.pi
-        return answer(defeqbinder(e, t, s))
-    end
-    if !(k == rs.kind)
-        return (isnat(e, t) && isnat(e, s)) ? answer(samenat(e, t, s)) : -1
-    end
-    return quicklit(e, t, s, rt, rs, k)
+    return @quickrec(e, t, s)
 end
 function quicklit(e::ExportEnv, t::Value, s::Value, rt::Rec, rs::Rec, k)::Int
     if k == KSORT

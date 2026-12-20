@@ -11,16 +11,15 @@
     end
     return deepagree(e, previous, env, id, exprfacts(e, id))
 end
-@inline function evalopenagrees(e::ExportEnv, id::Int32, env::Env, key::UInt64, h::UInt64, last::UInt64)::Bool
-    if iszero(last)
-        return false
-    end
+@inline function evalopenagrees(e::ExportEnv, id::Int32, env::Env, key::UInt64, slot::Int, last::UInt64)::Bool
+    # Only called after a full-key match. Initialized empty slots have
+    # key zero, and every evaluation key contains a positive node ID.
     previous = Env(last >> 32)
     if previous == env
         return true
     end
-    if readsagree(e, previous, env, id, @inbounds e.nodes[id])
-        scopeput!(table(e, Val(:agrees)), key, h, UInt64(word(env)) << 32 | (last & 0xffffffff))
+    if readsagree(e, previous, env, id, termnode(e, id))
+        @inbounds e.tables.agrees.entries[slot] = ScopeSlot(key, word(env) << 32 | (last & 0xffffffff))
         return true
     end
     return false
@@ -41,7 +40,7 @@ end
         if (isempty(a) || isempty(b))
             return false
         end
-        ra, rb = (@inbounds envs[ordinal(a)]), (@inbounds envs[ordinal(b)])
+        ra, rb = (@inbounds envs[slotindex(a)]), (@inbounds envs[slotindex(b)])
         if mask & 3 == 0
             # A shared tail implies a shared skip link, including two empty tails.
             if xor(isempty(ra.tail), isempty(rb.tail))
@@ -141,12 +140,13 @@ end
 # reads. Remember this scope so a repeated visit can skip the agreement check.
 @cycleinline function evalopen(e::ExportEnv, id::Int32, env::Env, sub::Int32)::Value
     key = nodeword(id, sub)
-    h = scopehash(key)
-    last = memoget(table(e, Val(:agrees)), key, h)
-    if evalopenagrees(e, id, env, key, h, last)
-        return Value(last % UInt32)
+    m = e.tables.agrees
+    slot = scopeslot(m, scopehash(key))
+    entry = @inbounds m.entries[slot]
+    if entry.key == key && evalopenagrees(e, id, env, key, slot, entry.val)
+        return Value(entry.val % UInt32)
     end
-    return evalopenmiss(e, id, env, sub, key, h)
+    return evalopenmiss(e, env, key, slot)
 end
 
 # The value of expression `id` in a scope; `n` is its node.
@@ -169,7 +169,7 @@ end
     return evalmiss(e, id, env, s, key, h)
 end
 @cycleinline function evaluate(e::ExportEnv, id::Int32, env::Env, sub::Int32)::Value
-    n = @inbounds e.nodes[id]
+    n = termnode(e, id)
     @evaluate(e, id, env, sub, n)
 end
 
@@ -191,7 +191,7 @@ end
 # Handle identity needs no reduction or cache lookup.
 @cycleinline defeq(e::ExportEnv, t::Value, s::Value)::Bool = t == s || defeqdistinct(e, t, s)
 
-function boundtype(e::ExportEnv, v::Value)
+@cycleinline function boundtype(e::ExportEnv, v::Value)
     return isvar(e, v) ? vartype(e, v) : valuetype(e, v)
 end
 
@@ -243,6 +243,21 @@ end
     return sameheads(e, apphead(e, t), apphead(e, s)) && @argseq(e, t, s)
 end
 
+@cycleinline function sameconversionarg(e::ExportEnv, a::Value, b::Value)::Bool
+    if !(isapp(e, a) && isapp(e, b))
+        return same(e, a, b)
+    end
+    if e.samefuel <= 0
+        return false
+    end
+    key = orderedpair(a, b)
+    if getflag(e, Val(:verdicts), key, keyhash(key)) == 1
+        e.samefuel -= 1
+        return true
+    end
+    return sameconversion(e, a, b)
+end
+
 # Neither comparison grows the store; only conversion reuses nested positive verdicts.
 @cycleinline function samespine(e::ExportEnv, a::Rec, b::Rec, conversion::Bool)::Bool
     if !(a.c == b.c && same(e, Value(a.a), Value(b.a)))
@@ -251,7 +266,7 @@ end
     for i in 1:(a.c)
         args = e.store.args
         x, y = @inbounds args[a.b + i], args[b.b + i]
-        if x != y && !(conversion ? sameconversionarg(e, x, y) : same(e, x, y))
+        if x != y && !(conversion ? @sameconversionarg(e, x, y) : same(e, x, y))
             return false
         end
     end
