@@ -192,10 +192,7 @@ const T_US = Token(",\"us\":[")
 function predictapp(base::Ptr{UInt8}, p::Int, id::Int)::Int
     hi, lo = divrem(id, 10000)
     prefix = appprefix(hi)
-    if id >= 100_000_000
-        return predictapp(base, p, id, prefix, lo, Val(true))
-    end
-    return predictapp(base, p, id, prefix, lo, Val(false))
+    return matchappid(base, p, prefix, lo, appdigits(id))
 end
 # Runs never carry past the four low digits. Keep the optional ninth
 # digit above the four prefix bytes, separate from the low-digit table.
@@ -206,8 +203,11 @@ end
     lead, middle = divrem(hi, 10000)
     return UInt64(@inbounds DECIMAL4[middle + 1]) | (UInt64(48 + lead) << 32)
 end
-@inline function predictapp(base, p, id, prefix, lo, ::Val{wide}) where {wide}
-    if wide
+@inline function appdigits(id)
+    return id < 1_000_000 ? 6 : id < 10_000_000 ? 7 : id < 100_000_000 ? 8 : 9
+end
+@inline function matchappid(base, p, prefix, lo, width)
+    if width == 9
         if unsafe_load(base + p - 1) != prefix >> 32
             return 0
         end
@@ -216,11 +216,11 @@ end
     end
     digits = prefix | (UInt64(@inbounds DECIMAL4[lo + 1]) << 32)
     q = base + p - 1
-    if id < 1_000_000
+    if width == 6
         expected = (digits >> 16) | 0x0a7d000000000000
         return load64(q) == expected ? p + 8 : 0
     end
-    if id < 10_000_000
+    if width == 7
         expected = (digits >> 8) | 0x7d00000000000000
         return (load64(q) == expected && unsafe_load(q + 8) == 0x0a) ? p + 9 : 0
     end
@@ -397,16 +397,16 @@ end
 
 # Consume at most the reserved slots. Leave all irregular records, including
 # wide supports and sparse references, to the normal single-record path.
-@inline function fillapps!(e, base, p, last, id, limit, prefix, first, width)
+@inline function fillapps!(e, base, p, last, id, limit, prefix, first, ::Val{width}) where {width}
     while (p <= last && id < limit)
         if !hastoken(base, p, T_APP)
             break
         end
-        arg, fn, start = densefields(base, p + T_APP.len, width)
+        arg, fn, start = densefields(base, p + T_APP.len, Val(width == 9))
         if start == 0 || max(arg, fn) >= id
             break
         end
-        next = predictapp(base, start, id, prefix, id - first, width)
+        next = matchappid(base, start, prefix, id - first, width)
         if next == 0 || !storeapp!(e, id, fn, arg)
             break
         end
@@ -414,6 +414,20 @@ end
         id += 1
     end
     return p, id
+end
+
+# ID width cannot change before the next carry. Select the matching
+# decoder just once per run, keeping the inner loop branch-free on width.
+@inline function fillrun!(e, base, p, last, id, limit, prefix, first)
+    width = appdigits(id)
+    if width == 8
+        return fillapps!(e, base, p, last, id, limit, prefix, first, Val(8))
+    elseif width == 7
+        return fillapps!(e, base, p, last, id, limit, prefix, first, Val(7))
+    elseif width == 6
+        return fillapps!(e, base, p, last, id, limit, prefix, first, Val(6))
+    end
+    return fillapps!(e, base, p, last, id, limit, prefix, first, Val(9))
 end
 
 # Grow both arrays once per run, then expose only the initialized prefix.
@@ -430,11 +444,7 @@ end
     limit = min(id + 256, first + 10000)
     @inline resize!(e.nodes, limit)
     @inline resize!(e.masks, limit)
-    q, count = if id < 100_000_000
-        fillapps!(e, base, p, last, id, limit, prefix, first, Val(false))
-    else
-        fillapps!(e, base, p, last, id, limit, prefix, first, Val(true))
-    end
+    q, count = fillrun!(e, base, p, last, id, limit, prefix, first)
     @inline resize!(e.nodes, count)
     @inline resize!(e.masks, count)
     return q, count - id

@@ -91,3 +91,20 @@ end
     @test K.memoget(cache, a, h) == 3
     @test K.memoget(cache, b, h) == 4
 end
+
+@testset "packed conversion results keep both handles across growth" begin
+    e = K.ExportEnv()
+    t = Val(:failures)
+    values = (K.NONE, K.Value(1), K.Value(typemax(Int32)))
+    keys = [K.PairKey(a, b) for a in values for b in values]
+    for (i, key) in enumerate(keys)
+        @test K.getflag(e, t, key, K.scopehash(key)) == -1
+        K.putflag!(e, t, key, K.scopehash(key), isodd(i))
+    end
+    K.growtable!(e, t)
+    for (i, key) in enumerate(keys)
+        @test K.getflag(e, t, key, K.scopehash(key)) == Int(isodd(i))
+    end
+    K.resetvalues!(e)
+    @test all(key -> K.getflag(e, t, key, K.scopehash(key)) == -1, keys)
+end

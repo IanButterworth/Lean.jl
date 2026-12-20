@@ -256,7 +256,7 @@ end
         return false
     end
     key = orderedpair(a, b)
-    if getflag(e, Val(:verdicts), key, keyhash(key)) == 1
+    if getflag(e, Val(:verdicts), key, scopehash(key)) == 1
         e.samefuel -= 1
         return true
     end

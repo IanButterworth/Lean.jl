@@ -477,7 +477,7 @@ function iteinstance(e::ExportEnv, value::Value)::Value
 end
 function iteinstanceprobe(e::ExportEnv, value::Value)::Value
     key = PairKey(NONE, value)
-    h = keyhash(key)
+    h = scopehash(key)
     if getflag(e, Val(:failures), key, h) >= 0
         return NONE
     end

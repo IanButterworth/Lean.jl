@@ -53,9 +53,14 @@ end
 
 # The low two bits of n.packed count prefix uses. Incrementing 0 or 1
 # cannot carry into the support bits. Only the importer writes this array.
+# Write only the packed field of this validated index in the isbits array.
 @inline function recordprefix!(e, f, n)
     if n.tag == App && usecount(n) < 2
-        @inbounds e.nodes[f] = Node(n.tag, n.flags, n.packed + UInt16(1), n.a, n.b, n.c)
+        nodes = e.nodes
+        GC.@preserve nodes begin
+            field = Ptr{UInt16}(pointer(nodes, f) + fieldoffset(Node, 3))
+            unsafe_store!(field, n.packed + UInt16(1))
+        end
     end
     return nothing
 end

@@ -30,7 +30,23 @@ function scopeput!(m::ScopeWindow, key::UInt64, h::UInt64, v::UInt64)
     @inbounds m.entries[scopeslot(m, h)] = ScopeSlot(key, v)
     return nothing
 end
-mutable struct Memo{S <: Union{Entry, ScopeSlot}}
+# Value handles are nonnegative Int32s. Store the occupied bit in the
+# low handle's sign bit and the boolean result in the high sign bit.
+struct FlagSlot
+    bits::UInt64
+end
+const FLAG_PRESENT = UInt64(1) << 31
+const FLAG_RESULT = UInt64(1) << 63
+@inline vacant(x) = iszero(x.val)
+@inline vacant(x::FlagSlot) = iszero(x.bits)
+@inline flagkey(x::FlagSlot) = x.bits & ~(FLAG_PRESENT | FLAG_RESULT)
+@inline slothash(x::FlagSlot) = scopehash(flagkey(x))
+@inline matches(x::FlagSlot, key::UInt64) = flagkey(x) == key
+@inline function makeslot(::Type{FlagSlot}, key::UInt64, flag::Bool)
+    return FlagSlot(key | FLAG_PRESENT | (UInt64(flag) << 63))
+end
+
+mutable struct Memo{S <: Union{Entry, ScopeSlot, FlagSlot}}
     entries::Memory{S}
     count::Int
     # The capacity a table starts with and returns to when recycled.
@@ -155,7 +171,7 @@ function memopayload(entries::Memory, key, h::UInt64)
     i = (h & mask) % Int + 1
     return @inbounds while true
         x = entries[i]
-        if iszero(x.val) || matches(x, key)
+        if vacant(x) || matches(x, key)
             return x.val
         end
         i = (i & mask) + 1
@@ -169,7 +185,7 @@ function memoput!(m::Memo{S}, key, h::UInt64, v)::Bool where {S}
     x = makeslot(S, key, v)
     return @inbounds while true
         old = entries[i]
-        if iszero(old.val)
+        if vacant(old)
             entries[i] = x
             m.count += 1
             return 2m.count > length(entries)
@@ -184,9 +200,12 @@ end
 # Grow probe tables in larger steps than the append-only store. Rehashing
 # touches every occupied slot even when the backing space grows in place.
 function tablesize(n::Int)
-    return n < 1 << 23 ? 8n : 2n
+    if n < 1 << 20
+        return 8n
+    end
+    return max(1 << 24, 2n)
 end
-# Environment and application interning dominate large stores. Skip
+# Environment, application and conversion tables use compact slots. Skip
 # intermediate rehashes once these compact handle tables reach four million
 # slots. Beyond that jump resume doubling to bound the unused space.
 function internsize(n::Int)
@@ -194,14 +213,16 @@ function internsize(n::Int)
 end
 # Rehash into a table of the next size; `scratch` may stage the old entries.
 function grow!(m::Memo{S}, scratch::Space) where {S}
-    old, entries = regrown(m.space, scratch, m.entries, tablesize(length(m.entries)))
+    n = length(m.entries)
+    capacity = S === FlagSlot ? internsize(n) : tablesize(n)
+    old, entries = regrown(m.space, scratch, m.entries, capacity)
     mask = length(entries) - 1
     for x in old
-        if iszero(x.val)
+        if vacant(x)
             continue
         end
         i = (slothash(x) & mask) % Int + 1
-        while !iszero(@inbounds entries[i].val)
+        while !vacant(@inbounds entries[i])
             i = (i & mask) + 1
         end
         @inbounds entries[i] = x
@@ -276,8 +297,8 @@ function grow!(m::EnvTable, scratch::Space, envs::Memory{EnvRec})
 end
 
 # Typed access to the table named by `t`, a field of the checker's tables.
-# A value or environment payload is its handle; a flag is stored as one plus
-# its value so that zero still means absent.
+# A value or environment payload is its handle; flag slots reserve
+# two bits for presence and result.
 function table(e, ::Val{F}) where {F}
     return getfield(e.tables, F)
 end
@@ -305,9 +326,23 @@ function putenv!(e, t::Val, k::Key, h::UInt64, env::Env)::Env
     return env
 end
 # The flag stored under the key: -1 when absent, else 0 or 1.
-getflag(e, t::Val, k::Key, h::UInt64)::Int = memoget(table(e, t), k, h) % Int - 1
-function putflag!(e, t::Val, k::Key, h::UInt64, r::Bool)
-    if memoput!(table(e, t), k, h, UInt32(r) + UInt32(1))
+@inline function getflag(e, t::Val, k::UInt64, h::UInt64)::Int
+    entries = table(e, t).entries
+    mask = length(entries) - 1
+    i = (h & mask) % Int + 1
+    while true
+        x = @inbounds entries[i]
+        if vacant(x)
+            return -1
+        elseif matches(x, k)
+            return Int(x.bits >> 63)
+        end
+        i = (i & mask) + 1
+    end
+    return
+end
+function putflag!(e, t::Val, k::UInt64, h::UInt64, r::Bool)
+    if memoput!(table(e, t), k, h, r)
         growtable!(e, t)
     end
     return nothing
@@ -321,7 +356,7 @@ end
 EnvKey(id::Int32, s::Int32, env::Env)::Key = (nodeword(id, s), word(env) % UInt32)
 ClosedKey(id::Int32, s::Int32)::Key = (nodeword(id, s), UInt32(0))
 # A pair of values, ordered as given.
-PairKey(a::Value, b::Value)::Key = (word(a), word(b) % UInt32)
+PairKey(a::Value, b::Value)::UInt64 = nodeword(ordinal(a), ordinal(b))
 # An environment restricted to the slots named by a mask.
 TrimKey(env::Env, mask::UInt64)::Key = (mask, word(env) % UInt32)
 # A projection out of a value.

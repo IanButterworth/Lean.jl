@@ -6,11 +6,11 @@ const PROBE_BUDGET = 16384
 # Nodes a structural comparison may visit before it gives up.
 const SAME_FUEL = 512
 
-orderedpair(a::Value, b::Value)::Key = ordinal(a) < ordinal(b) ? PairKey(a, b) : PairKey(b, a)
+orderedpair(a::Value, b::Value)::UInt64 = ordinal(a) < ordinal(b) ? PairKey(a, b) : PairKey(b, a)
 
 @noinline function defeqdistinct(e::ExportEnv, t::Value, s::Value)::Bool
     key = orderedpair(t, s)
-    h = keyhash(key)
+    h = scopehash(key)
     known = getflag(e, Val(:verdicts), key, h)
     if known >= 0
         return known == 1
@@ -529,7 +529,7 @@ binaryapp(e, v, head) = isapp(e, v) && nargs(e, v) == 2 && apphead(e, v) == head
 
 function probeargs(e::ExportEnv, t::Value, s::Value)::Bool
     key = orderedpair(t, s)
-    h = keyhash(key)
+    h = scopehash(key)
     # A previous inconclusive argument probe must not block the projection retry.
     if !e.projectionretry && getflag(e, Val(:failures), key, h) >= 0
         return false

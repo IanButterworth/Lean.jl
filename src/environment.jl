@@ -239,8 +239,8 @@ struct ValueTables
     sorts::Memo{ScopeSlot}
     nats::Memo{ScopeSlot}
     rules::Memo{Entry}
-    verdicts::Memo{Entry}
-    failures::Memo{Entry}
+    verdicts::Memo{FlagSlot}
+    failures::Memo{FlagSlot}
     insts::ScopeWindow
     locals::Memo{Entry}
     checked::TermCache
@@ -312,8 +312,8 @@ function checkingmemos(sizes)
         Memo{ScopeSlot}(sizes.sorts),
         Memo{ScopeSlot}(sizes.nats),
         Memo(sizes.rules),
-        Memo(sizes.verdicts),
-        Memo(sizes.failures),
+        Memo{FlagSlot}(sizes.verdicts),
+        Memo{FlagSlot}(sizes.failures),
         ScopeWindow(sizes.insts),
         Memo(sizes.locals),
         TermCache(sizes.checked),
