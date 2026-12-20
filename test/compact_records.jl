@@ -433,6 +433,24 @@ end
     end
 end
 
+@testset "nine-digit application references" begin
+    p = K.T_APP.len + 1
+    cases = (0, 9, 10, 99999999, 100000000, 123456789, 999999998)
+    for a in cases, f in cases
+        buf = denseblock(apptext(999999999, f, a))
+        GC.@preserve buf begin
+            base = pointer(buf)
+            @test K.densefields(base, p, Val(true)) == K.appfields(base, p)
+            @test K.densefields(base, p, Val(true))[1:2] == (a, f)
+        end
+    end
+    text = apptext(999999999, 123456789, 100000000)
+    for bad in ("012345678", "1234567890", "10000000x"), field in ("123456789", "100000000")
+        buf = denseblock(replace(text, field => bad))
+        GC.@preserve buf @test K.densefields(pointer(buf), p, Val(true)) == (0, 0, 0)
+    end
+end
+
 @testset "prefix saturation preserves neighbouring fields" begin
     e = densefixture()
     bytes = denseblock(apptext(100000) * apptext(100001, 100000, 100000))

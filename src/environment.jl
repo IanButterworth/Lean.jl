@@ -331,8 +331,8 @@ function ValueTables()
     return ValueTables(merge(DURABLE_SIZES, INITIAL_WINDOWS))
 end
 
-# These four windows contain optional exact-key hits. Discarding them leaves
-# every handle valid, including those in the interning and proof tables.
+# Retire environment-dependent results at declaration boundaries. Value
+# handles and the closed generation remain valid until the full reset.
 const SCOPED_INTERVAL = 8_000_000
 function renewscoped!(t::ValueTables)
     clear!(t.evals.scoped)
@@ -340,12 +340,8 @@ function renewscoped!(t::ValueTables)
     return clear!(t.inferred.scoped)
 end
 
+# Only replace optional exact-key caches. Preserve interning and proof tables.
 function widenwindows(t::ValueTables)
-    t.evals.closed = TrimWindow(1 << 22)
-    t.evals.scoped = TrimWindow(1 << 21)
-    t.checked.closed = TrimWindow(1 << 22)
-    t.checked.scoped = TrimWindow(1 << 20)
-    t.inferred.scoped = TrimWindow(1 << 16)
     fields = ntuple(Val(fieldcount(ValueTables))) do i
         name = fieldname(ValueTables, i)
         return haskey(INITIAL_WINDOWS, name) ? ScopeWindow(DURABLE_SIZES[name]) : getfield(t, i)

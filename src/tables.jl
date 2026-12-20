@@ -116,14 +116,14 @@ function memoput!(m::TrimWindow, key::Key, h::UInt64, v::UInt32)::Bool
     return false
 end
 
-# Closed judgments survive nursery resets. Open judgments include an
+# Closed judgments survive scoped resets. Open judgments include an
 # environment handle and cannot displace a closed entry. Both generations
 # belong to the value store and must be cleared before handles are reused.
-mutable struct TermCache
-    closed::TrimWindow
-    scoped::TrimWindow
+struct TermCache
+    closed::Memo{Entry}
+    scoped::Memo{Entry}
 end
-TermCache(size::Int) = TermCache(TrimWindow(size), TrimWindow(size))
+TermCache(size::Int) = TermCache(Memo(size), Memo(size))
 
 @inline generation(m::TermCache, key::Key) = iszero(key[2]) ? m.closed : m.scoped
 @inline memoget(m::TermCache, key::Key, h::UInt64) = memoget(generation(m, key), key, h)
@@ -134,7 +134,14 @@ function clear!(m::TermCache)
     clear!(m.scoped)
     return clear!(m.closed)
 end
-recycle!(m::TermCache) = clear!(m)
+function recycle!(m::TermCache)
+    recycle!(m.scoped)
+    return recycle!(m.closed)
+end
+function grow!(m::TermCache, scratch::Space)
+    table = 2m.scoped.count > length(m.scoped.entries) ? m.scoped : m.closed
+    return grow!(table, scratch)
+end
 
 # The payload stored under the key, or zero.
 function memoget(m::Memo{Entry}, key::Key, h::UInt64)
@@ -178,6 +185,12 @@ end
 # touches every occupied slot even when the backing space grows in place.
 function tablesize(n::Int)
     return n < 1 << 23 ? 8n : 2n
+end
+# Environment and application interning dominate large stores. Skip
+# intermediate rehashes once these compact handle tables reach four million
+# slots. Beyond that jump resume doubling to bound the unused space.
+function internsize(n::Int)
+    return 1 << 22 <= n < 1 << 25 ? 1 << 26 : tablesize(n)
 end
 # Rehash into a table of the next size; `scratch` may stage the old entries.
 function grow!(m::Memo{S}, scratch::Space) where {S}
@@ -246,7 +259,7 @@ function envinsert!(m::EnvTable, slot::Int, env::UInt32)::Bool
     return 2m.count > length(m.slots)
 end
 function grow!(m::EnvTable, scratch::Space, envs::Memory{EnvRec})
-    old, m.slots = regrown(m.space, scratch, m.slots, tablesize(length(m.slots)))
+    old, m.slots = regrown(m.space, scratch, m.slots, internsize(length(m.slots)))
     mask = length(m.slots) - 1
     for x in old
         if iszero(x)

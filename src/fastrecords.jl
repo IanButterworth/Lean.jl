@@ -188,12 +188,32 @@ const T_IE_KEY = Token(",\"ie\":")
 const T_CONST = Token("{\"const\":{\"name\":")
 const T_US = Token(",\"us\":[")
 
-# Match a known six- to eight-digit expression ID and the record terminator.
+# Match a known six- to nine-digit expression ID and the record terminator.
 function predictapp(base::Ptr{UInt8}, p::Int, id::Int)::Int
     hi, lo = divrem(id, 10000)
-    return predictapp(base, p, id, UInt64(@inbounds DECIMAL4[hi + 1]), lo)
+    prefix = appprefix(hi)
+    if id >= 100_000_000
+        return predictapp(base, p, id, prefix, lo, Val(true))
+    end
+    return predictapp(base, p, id, prefix, lo, Val(false))
 end
-@inline function predictapp(base, p, id, prefix, lo)
+# Runs never carry past the four low digits. Keep the optional ninth
+# digit above the four prefix bytes, separate from the low-digit table.
+@inline function appprefix(hi)
+    if hi < 10000
+        return UInt64(@inbounds DECIMAL4[hi + 1])
+    end
+    lead, middle = divrem(hi, 10000)
+    return UInt64(@inbounds DECIMAL4[middle + 1]) | (UInt64(48 + lead) << 32)
+end
+@inline function predictapp(base, p, id, prefix, lo, ::Val{wide}) where {wide}
+    if wide
+        if unsafe_load(base + p - 1) != prefix >> 32
+            return 0
+        end
+        prefix &= 0xffffffff
+        p += 1
+    end
     digits = prefix | (UInt64(@inbounds DECIMAL4[lo + 1]) << 32)
     q = base + p - 1
     if id < 1_000_000
@@ -340,25 +360,34 @@ end
     return reduce(|, bits)
 end
 
+# Split off a ninth digit so decimalpair can decode both low words together.
+@inline function fielddigits(ptr, n, ::Val{wide}) where {wide}
+    extra = wide && n == 9
+    word = load64(ptr + extra)
+    high = extra ? (Int(unsafe_load(ptr)) - 48) * 100_000_000 : 0
+    return (word & DIGIT_BITS) << ((-8(n - extra)) & 63), high
+end
 # The first non-digit of each field locates its separator. Match all
 # separator bytes and reject leading zeroes before assembling a number.
-@inline function densefields(base, p)
+@inline function densefields(base, p, width::Val{wide} = Val(false)) where {wide}
     mask = nondigits32(base + (p - 1))
     na = trailing_zeros(mask)
-    if !(1 <= na <= 8 && shorttoken(base, p + na, T_FN))
+    if !(1 <= na <= 8 + wide && shorttoken(base, p + na, T_FN))
         return 0, 0, 0
     end
     q = p + na + T_FN.len
     nf = trailing_zeros(mask >> (na + T_FN.len))
-    if !(1 <= nf <= 8 && shorttoken(base, q + nf, T_IE))
+    if !(1 <= nf <= 8 + wide && shorttoken(base, q + nf, T_IE))
         return 0, 0, 0
     end
-    x, y = load64(base + p - 1), load64(base + q - 1)
-    if (na > 1 && x & 0xff == 0x30) || (nf > 1 && y & 0xff == 0x30)
+    x, y = base + p - 1, base + q - 1
+    if (na > 1 && unsafe_load(x) == 0x30) || (nf > 1 && unsafe_load(y) == 0x30)
         return 0, 0, 0
     end
-    a, f = decimalpair((x & DIGIT_BITS) << ((-8na) & 63), (y & DIGIT_BITS) << ((-8nf) & 63))
-    return a, f, q + nf + T_IE.len
+    ax, ah = fielddigits(x, na, width)
+    fx, fh = fielddigits(y, nf, width)
+    a, f = decimalpair(ax, fx)
+    return a + ah, f + fh, q + nf + T_IE.len
 end
 
 # Only the single-word delimiters T_FN and T_IE occur within a dense pair.
@@ -368,16 +397,16 @@ end
 
 # Consume at most the reserved slots. Leave all irregular records, including
 # wide supports and sparse references, to the normal single-record path.
-@inline function fillapps!(e, base, p, last, id, limit, prefix, first)
+@inline function fillapps!(e, base, p, last, id, limit, prefix, first, width)
     while (p <= last && id < limit)
         if !hastoken(base, p, T_APP)
             break
         end
-        arg, fn, start = densefields(base, p + T_APP.len)
+        arg, fn, start = densefields(base, p + T_APP.len, width)
         if start == 0 || max(arg, fn) >= id
             break
         end
-        next = predictapp(base, start, id, prefix, id - first)
+        next = predictapp(base, start, id, prefix, id - first, width)
         if next == 0 || !storeapp!(e, id, fn, arg)
             break
         end
@@ -390,18 +419,22 @@ end
 # Grow both arrays once per run, then expose only the initialized prefix.
 @noinline function apprun!(e::ExportEnv, base, p, last)
     id = length(e.nodes)
-    if !(100_000 <= id < 100_000_000 && e.termids.firstgap == typemax(Int32))
+    if !(100_000 <= id < 1_000_000_000 && e.termids.firstgap == typemax(Int32))
         return p, 0
     end
-    # Keep the high four digits fixed for the run. The next carry is
+    # Keep the prefix fixed for the run. The next carry is
     # also an upper bound on the number of slots that can be filled.
     hi, lo = divrem(id, 10000)
-    prefix = UInt64(@inbounds DECIMAL4[hi + 1])
+    prefix = appprefix(hi)
     first = id - lo
     limit = min(id + 256, first + 10000)
     @inline resize!(e.nodes, limit)
     @inline resize!(e.masks, limit)
-    q, count = fillapps!(e, base, p, last, id, limit, prefix, first)
+    q, count = if id < 100_000_000
+        fillapps!(e, base, p, last, id, limit, prefix, first, Val(false))
+    else
+        fillapps!(e, base, p, last, id, limit, prefix, first, Val(true))
+    end
     @inline resize!(e.nodes, count)
     @inline resize!(e.masks, count)
     return q, count - id
@@ -414,7 +447,7 @@ end
 end
 @inline function trydenseapp!(e::ExportEnv, base::Ptr{UInt8}, start::Int, fn::Int, arg::Int)::Int
     id = length(e.nodes)
-    if 100_000 <= id < 100_000_000 && e.termids.firstgap == typemax(Int32) && fn < id && arg < id
+    if 100_000 <= id < 1_000_000_000 && e.termids.firstgap == typemax(Int32) && fn < id && arg < id
         j = predictapp(base, start, id)
         if j != 0
             pushdenseapp!(e, fn, arg)

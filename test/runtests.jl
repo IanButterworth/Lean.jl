@@ -333,7 +333,7 @@ end
         bytes = Vector{UInt8}(codeunits(" $digits$ending" * "\0"^64))
         GC.@preserve bytes K.predictapp(pointer(bytes), 2, id)
     end
-    for id in (1_000_000, 9_999_999, 10_000_000, 99_999_999)
+    for id in (1_000_000, 9_999_999, 10_000_000, 99_999_999, 100_000_000, 123_456_789, 999_999_999)
         @test endoffset(id, string(id), "}\n") == 4 + ndigits(id)
         @test endoffset(id, string(id + 1), "}\n") == 0
         @test endoffset(id, "0$id", "}\n") == 0

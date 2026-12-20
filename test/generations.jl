@@ -51,3 +51,43 @@ end
     K.resetvalues!(e)
     @test K.memoget(e.tables.checked, closed, h) == 0
 end
+
+@testset "successful declaration checks survive handle recycling" begin
+    x = Export()
+    a, b = name!(x, "a"), name!(x, "b")
+    prop = esort!(x, 0)
+    ty = esort!(x, lsucc!(x, 0))
+    def!(x, a, ty, prop)
+    def!(x, b, ty, prop)
+    costs = Int[]
+    K.readexport(IOBuffer(exporttext(x))) do e, kind, data
+        K.resetvalues!(e)
+        K.checkdecl!(e, kind, data)
+        push!(costs, K.ALPHA_ADAPTIVE_STEPS - e.fuel)
+        return nothing
+    end
+    @test first(costs) > 0
+    @test last(costs) == 0
+end
+
+@testset "scoped rotation at a declaration boundary" begin
+    e = K.ExportEnv()
+    key = K.EnvKey(Int32(1), Int32(1), K.Env(1))
+    h = K.keyhash(key)
+    K.memoput!(e.tables.checked, key, h, UInt32(4))
+    e.nextscoped = 0
+    K.startdeclaration!(e)
+    @test K.memoget(e.tables.checked, key, h) == 0
+    @test e.nextscoped == e.store.count + K.SCOPED_INTERVAL
+end
+
+@testset "colliding judgments remain available in one generation" begin
+    cache = K.TermCache(8)
+    a = K.EnvKey(Int32(1), Int32(1), K.Env(1))
+    b = K.EnvKey(Int32(1), Int32(1), K.Env(2))
+    h = UInt64(0)
+    K.memoput!(cache, a, h, UInt32(3))
+    K.memoput!(cache, b, h, UInt32(4))
+    @test K.memoget(cache, a, h) == 3
+    @test K.memoget(cache, b, h) == 4
+end

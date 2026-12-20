@@ -878,7 +878,7 @@ function addspine!(e::ExportEnv, slot::Int, key::UInt32, v::Value)::Value
 end
 @noinline function growspines!(e::ExportEnv)
     t = e.tables.spines
-    old, t.slots = regrown(t.space, e.rehash, t.slots, tablesize(length(t.slots)))
+    old, t.slots = regrown(t.space, e.rehash, t.slots, internsize(length(t.slots)))
     mask = t.mask = length(t.slots) - 1
     for s in old
         if iszero(s)
