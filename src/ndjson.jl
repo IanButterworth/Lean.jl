@@ -60,16 +60,17 @@ end
     return nothing
 end
 
-# Positive codes encode one-based bound indices. An open application
-# records whether it needs the current universe substitution. All other
-# operands use the general evaluator.
+# Positive codes are one-based bound indices. Open applications use -1
+# or -2 for the two substitution modes. For every other operand, keep
+# CLOSED and LEVELDEP in their original bit positions in the range -8:-5.
+const CACHED_OPERAND = Int32(-8)
 @inline function operandcode(n::Node)::Int32
     if n.tag == Bound
         return n.a + Int32(1)
     elseif n.tag == App && !isclosed(n)
         return leveldependent(n) ? Int32(-1) : Int32(-2)
     end
-    return Int32(0)
+    return CACHED_OPERAND | Int32(n.flags & (CLOSED | LEVELDEP))
 end
 
 function applicationnode(e::ExportEnv, fn, arg)

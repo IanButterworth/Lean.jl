@@ -388,18 +388,16 @@ function natliteral(e::ExportEnv, i::Int32)::Union{UInt64, BigInt}
     small = ncodeunits(str) <= 20 ? tryparse(UInt64, str) : nothing
     return e.numbers[i] = isnothing(small) ? parse(BigInt, str) : small
 end
-# Consult the operand code before loading a second syntax node.
+# The importer has classified the operand and copied its two scope bits.
+# A cache hit needs only the parent node, even for level-dependent terms.
 @cycleinline function evalarg(e, n, env, sub)
     if n.c > 0
         return envget(e, env, n.c - Int32(1))
-    elseif n.c < 0
+    elseif n.c >= -2
         return @evalopen(e, n.b, env, n.c == -1 ? sub : IDSUB)
     end
-    # A zero operand code rules out both a bound variable and an open
-    # application. Only the environment and universe arguments need trimming.
-    arg = termnode(e, n.b)
-    s = leveldependent(arg) ? sub : IDSUB
-    return @evalcached(e, n.b, isclosed(arg) ? EMPTY : env, s)
+    s = iszero(n.c & LEVELDEP) ? IDSUB : sub
+    return @evalcached(e, n.b, iszero(n.c & CLOSED) ? env : EMPTY, s)
 end
 # `ite α c h t f` of the validated prelude `ite` evaluates only the branch its instance selects,
 # when the instance reduces to a constructor within a small budget. NONE means evaluate normally.

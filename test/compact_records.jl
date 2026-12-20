@@ -337,7 +337,9 @@ end
     e = densefixture()
     @test K.operandcode(e.nodes[1]) == 1
     for flags in (K.CLOSED, K.CLOSED | K.LEVELDEP)
-        @test K.operandcode(K.Node(K.App, flags, 1, 1, 0)) == 0
+        code = K.operandcode(K.Node(K.App, flags, 1, 1, 0))
+        @test code < -2
+        @test code & (K.CLOSED | K.LEVELDEP) == flags
     end
     @test K.operandcode(K.Node(K.App, K.READSZERO, 1, 1, 0)) == -2
     @test K.operandcode(K.Node(K.App, K.READSZERO | K.LEVELDEP, 1, 1, 0)) == -1
@@ -364,6 +366,27 @@ end
             @test K.evalarg(e, app, env, K.IDSUB) == K.evaluate(e, id, env, K.IDSUB)
         end
     end
+end
+
+@testset "cached operands retain universe substitutions" begin
+    e = skipenv()
+    K.enterparams!(e, Int32[7])
+    level = K.universe!(e.universes, K.LParam, 7)
+    id = addnode!(e, K.SortTerm, level)
+    x = addnode!(e, K.Bound, 0)
+    openpi = addnode!(e, K.Pi, x, id)
+    app = e.nodes[addnode!(e, K.App, x, id)]
+    piapp = e.nodes[addnode!(e, K.App, x, openpi)]
+    sub = K.substitution(e, e.paramsid, K.levelsid(e, [K.ZERO]))
+    prop = K.mksort(e, K.ZERO)
+    env = K.pushenv(e, K.EMPTY, prop)
+    @test K.evalarg(e, app, env, sub) == prop
+    @test K.evalarg(e, app, env, K.IDSUB) != prop
+    @test K.evalarg(e, app, env, sub) == prop
+    for s in (sub, K.IDSUB, sub)
+        @test K.evalarg(e, piapp, env, s) == K.evaluate(e, openpi, env, s)
+    end
+    @test_throws K.Verdict K.envget(e, K.EMPTY, Int32(0))
 end
 
 @testset "packed semantic value flags" begin
