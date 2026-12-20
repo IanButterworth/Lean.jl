@@ -3,16 +3,16 @@
 Lean.jl is a Lean kernel checker written in Julia. It checks declarations from
 `leanexport` NDJSON using normalization by evaluation.
 
-Lean.jl has checked the complete Lean 4.36.0 Init, Std, and Mathlib exports.
-See [Lean Kernel Arena PR #430](https://github.com/leanprover/lean-kernel-arena/pull/430)
-for the Arena submission.
+Lean.jl checks Lean 4.38.0-rc1 exports, including the complete Mathlib library.
+See the [Lean Kernel Arena submission](https://github.com/leanprover/lean-kernel-arena/pull/509)
+and the [architecture overview](ARCHITECTURE.md).
 
 ## Quick start
 
 Lean.jl requires Julia 1.12.6 or later.
 
 On ARM64 or x86-64 Linux, enter the Nix development shell from the repository
-root. It provides Julia 1.14.0-beta2, elan, and perf. To produce an input, use
+root. It provides Julia 1.14.0-rc1, elan, and perf. To produce an input, use
 Lean 4.38.0-rc1's `leanexport` (NDJSON format 3.2.0). The checker also reads
 format 3.1.0 from earlier toolchains.
 
@@ -55,22 +55,28 @@ julia --startup-file=no --project=. test/arena.jl "$suite"
 The downloadable suite omits large exports such as Mathlib. Its contents
 change during a round. To reproduce a run, retain the archive and its SHA-256.
 
-## Single-thread benchmarks
+## Full Mathlib benchmark
 
-Both checkers verified the same complete Mathlib export in fresh processes
-pinned to one ARM64 core. Lean.jl used `-O3 --min-optlevel=3 --inline=yes`
-and a prebuilt package image. nano-lean 0.4.6 was built with profile-guided
-optimization and ran with its cache disabled.
+Lean.jl retired **252.503 billion user-space instructions** on the complete
+Lean 4.38.0-rc1 Mathlib export, 1.50% fewer than HyperLean and 24.14% fewer
+than nano-lean. HyperLean used less CPU time and memory.
 
-| Checker | Lean.jl revision | Julia | Retired user-space instructions |
-| --- | --- | --- | ---: |
-| Lean.jl | `b81b9a7c8c` | 1.14.0-beta2 | 306,994,215,903 |
-| nano-lean 0.4.6 (paired run) | `b81b9a7c8c` | — | 338,324,182,509 |
-| Lean.jl | `b81b9a7c8c` | 1.13.4 | 318,529,163,227 |
+| Checker | Revision | Instructions (billions) | Wall time (s) | CPU time (s) | Peak RSS (GiB) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Lean.jl | `faf28fc5` | 252.503 | 127.28 | 126.20 | 10.48 |
+| HyperLean | `cecaeb32` | 256.347 | 89.79 | 86.37 | 3.53 |
+| nano-lean | `6d2c5a9a` | 332.836 | 91.50 | 89.75 | 5.42 |
 
-In the Julia 1.14.0-beta2 comparison, Lean.jl retired 9.26% fewer instructions
-than nano-lean. The separate Julia 1.13.4 run remains above the 310 billion
-instruction target.
+This [project CI run](https://github.com/tani/Lean.jl/actions/runs/50612362549)
+used Julia 1.14.0-beta2 and three Intel Xeon 6975P-C runners. Each runner
+pinned fresh single-threaded processes to one logical CPU. Lean.jl and
+HyperLean ran twice in opposite order. nano-lean ran once with its cache
+disabled. The table reports mean counts and times and the largest peak RSS.
+
+The [benchmark script](bench/full-mathlib.sh) measures `perf stat -e instructions:u`
+from process startup through import and checking, including Julia JIT compilation.
+Package precompilation happens before measurement. The
+[workflow](.github/workflows/mathlib.yml) pins the input checksum and checker revisions.
 
 ## JuliaLean verification
 

@@ -84,7 +84,7 @@ jobs:
       - uses: julia-actions/setup-julia@v2
         if: steps.probe.outputs.available == 'true'
         with:
-          version: '1.14.0-beta2'
+          version: '1.14.0-rc1'
       - name: Check input and build pinned checkers
         if: steps.probe.outputs.available == 'true'
         env:

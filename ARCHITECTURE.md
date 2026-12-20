@@ -70,7 +70,7 @@ See [environment.jl](src/environment.jl) for the store layout and [declarations.
 
 ## 6. Deployment & Infrastructure
 
-The package and CLI run locally under Julia; there is no hosted deployment defined here. [flake.nix](flake.nix) supplies a development shell with Julia 1.14.0-beta2, elan, and perf for aarch64 and x86-64 Linux. [GitHub Actions](.github/workflows/ci.yml) runs tests on Julia 1.12.6 and, in the Nix shell, checks formatting and runs package tests. The CLI writes errors to standard error; benchmarking and profiling utilities are in [bench/](bench/).
+The package and CLI run locally under Julia; there is no hosted deployment defined here. [flake.nix](flake.nix) supplies a development shell with Julia 1.14.0-rc1, elan, and perf for aarch64 and x86-64 Linux. [GitHub Actions](.github/workflows/ci.yml) runs tests on Julia 1.12.6 and, in the Nix shell, checks formatting and runs package tests. The CLI writes errors to standard error; benchmarking and profiling utilities are in [bench/](bench/).
 
 ## 7. Security Considerations
 
