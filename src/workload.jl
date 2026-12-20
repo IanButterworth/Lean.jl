@@ -7,6 +7,8 @@ const WORKLOAD = joinpath.(
     WORKLOAD_DIR,
     (
         "indexed-alias.ndjson",
+        "integer-primitives.ndjson",
+        "ite.ndjson",
         "list-rules.ndjson",
         "mutual-tree.ndjson",
         "nat-add-ble.ndjson",
@@ -27,6 +29,8 @@ function runworkload()
 end
 if ccall(:jl_generating_output, Cint, ()) == 1
     runworkload()
-    # The fixture runs do not cover the successor-stopping WHNF specialization.
+    # Compile uncommon call shapes that the small fixtures do not exercise.
+    precompile(apply, (ExportEnv, Value, Tuple{Value, Value}))
+    precompile(addname!, (ExportEnv, Int, Int, String))
     precompile(whnfloop, (ExportEnv, Value, Val{true}))
 end

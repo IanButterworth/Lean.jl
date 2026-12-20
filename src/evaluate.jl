@@ -388,11 +388,13 @@ function natliteral(e::ExportEnv, i::Int32)::Union{UInt64, BigInt}
     small = ncodeunits(str) <= 20 ? tryparse(UInt64, str) : nothing
     return e.numbers[i] = isnothing(small) ? parse(BigInt, str) : small
 end
+# Recover cached de Bruijn indices without loading a second node.
+@cycleinline function evalarg(e, n, env, sub)
+    return iszero(n.c) ? @evaluate(e, n.b, env, sub) : envget(e, env, n.c - Int32(1))
+end
 # `ite α c h t f` of the validated prelude `ite` evaluates only the branch its instance selects,
 # when the instance reduces to a constructor within a small budget. NONE means evaluate normally.
 const ITE_PROBE = 128
-@inline evalargnode(e::ExportEnv, n::Node, env::Env, sub::Int32)::Value =
-    iszero(n.c) ? @evaluate(e, n.b, env, sub) : envget(e, env, n.c - Int32(1))
 @noinline function evalite(e::ExportEnv, n::Node, env::Env, sub::Int32)::Value
     elsenode = n
     thennode = @inbounds e.nodes[elsenode.a]
@@ -403,13 +405,13 @@ const ITE_PROBE = 128
     if !(head.tag == ConstTerm && head.a == e.ite[1])
         return NONE
     end
-    w = iteinstance(e, evalargnode(e, instnode, env, sub))
+    w = iteinstance(e, @evalarg(e, instnode, env, sub))
     choice = itechoice(e, w)
     if choice > 0
-        return evalargnode(e, thennode, env, sub)
+        return @evalarg(e, thennode, env, sub)
     end
     if choice < 0
-        return evalargnode(e, elsenode, env, sub)
+        return @evalarg(e, elsenode, env, sub)
     end
     return NONE
 end
@@ -492,7 +494,7 @@ end
     reserve!(e, Val(:stack), k)
     i = e.stack.top = base + k
     while i > base
-        x = iszero(n.c) ? @evaluate(e, n.b, env, sub) : envget(e, env, n.c - Int32(1))
+        x = @evalarg(e, n, env, sub)
         @inbounds e.stack.items[i] = x
         i -= 1
         id = n.a
@@ -506,18 +508,45 @@ end
     truncate!(e.stack, base)
     return result
 end
+# A single operand can stay off the stack even when the head reduces to a lambda.
+@cycleinline function evalone(e, n, env, sub)
+    x = @evalarg(e, n, env, sub)
+    head = @inbounds e.nodes[n.a]
+    if head.tag == ConstTerm
+        return constspine(e, evalconsthead(e, n.a, head, sub), (x,))
+    end
+    return applyval(e, @evaluate(e, n.a, env, sub, head), x)
+end
+# Keep both operands off the stack for a constant head. Other heads may
+# consume several arguments at once, so leave them to the ordinary evaluator.
+@cycleinline function evalpair(e, n, env, sub)
+    inner = @inbounds e.nodes[n.a]
+    head = @inbounds e.nodes[inner.a]
+    if head.tag != ConstTerm
+        return NONE
+    end
+    y = @evalarg(e, n, env, sub)
+    x = @evalarg(e, inner, env, sub)
+    return constspine(e, evalconsthead(e, inner.a, head, sub), (x, y))
+end
 # Evaluate the arguments outermost first, each into its source position.
 @cycleinline function evalspine(e::ExportEnv, id::Int32, env::Env, sub::Int32)::Value
-    base = e.stack.top
     n = @inbounds e.nodes[id]
     len = shortspinelength(n)
-    if len == 5 && e.itehead != 0
+    if len == 1
+        return @evalone(e, n, env, sub)
+    elseif len == 2
+        r = @evalpair(e, n, env, sub)
+        if !(isnone(r))
+            return r
+        end
+    elseif len == 5 && e.itehead != 0
         r = evaliteshortcut(e, n, env, sub)
         if !(isnone(r))
             return r
         end
     end
-    return @evalspinerun(e, id, n, env, sub, base, len)
+    return @evalspinerun(e, id, n, env, sub, e.stack.top, len)
 end
 
 # Reuse the last value if the current scope agrees on every slot the application
@@ -639,6 +668,12 @@ end
     return applyvalues(e, f, args)
 end
 function applyval(e::ExportEnv, f::Value, x::Value)
+    r = rec(e, f)
+    if r.kind == KCONST
+        return constspine(e, f, (x,))
+    elseif r.kind == KBINDER && !r.pi
+        return enter(e, f, x)
+    end
     return applyvalues(e, f, (x,))
 end
 # The environment inside lambda node `n`: closed bodies need none, and unread arguments are unused.
@@ -678,7 +713,7 @@ elseif Sys.ARCH === :aarch64
     crcarg(h::UInt32, x::UInt32)::UInt32 = ccall("llvm.aarch64.crc32cw", llvmcall, UInt32, (UInt32, UInt32), h, x)
 end
 @static if Sys.ARCH in (:aarch64, :x86_64)
-    @inline function spinehash(h::UInt32, src::Memory{Value}, i::Int, hi::Int)::UInt32
+    @inline function spinehash(h::UInt32, src, i::Int, hi::Int)::UInt32
         while i < hi
             pair = word(@inbounds src[i]) | (word(@inbounds src[i + 1]) << 32)
             h = crcstep(h, pair)
@@ -687,7 +722,7 @@ end
         return i == hi ? crcarg(h, word(@inbounds src[i]) % UInt32) : h
     end
 else
-    function spinehash(h::UInt32, src::Memory{Value}, i::Int, hi::Int)::UInt32
+    function spinehash(h::UInt32, src, i::Int, hi::Int)::UInt32
         for j in i:hi
             h = crcstep(h, word(@inbounds src[j]))
         end
@@ -695,6 +730,18 @@ else
     end
 end
 
+# Intern a short constant application directly, keeping its arguments in registers on hits.
+@inline function constspine(e::ExportEnv, f::Value, xs::NTuple{N, Value})::Value where {N}
+    h = spinehash(spineseed(f), xs, 1, N)
+    v, slot = findspine(e, h, f, Int32(0), 0, xs, 1:N)
+    if !(isnone(v))
+        return v
+    end
+    base = pushargs!(e, N)
+    open = copyargs!(e, e.store.args, base + 1, xs, 1, N, false)
+    v = newvalue!(e, Rec(KAPP, open, ordinal(f), base, N, h % Int32))
+    return addspine!(e, slot, h, v)
+end
 # Mix the head before extending its hash with argument handles.
 spineseed(f::Value)::UInt32 = (ordinal(f) % UInt32) * UInt32(0x9e3779b9)
 
@@ -749,7 +796,7 @@ end
         head::Value,
         base::Int32,
         k::Int,
-        src::Memory{Value},
+        src,
         i::Int,
         hi::Int,
     )::Bool
@@ -760,6 +807,15 @@ end
     args = e.store.args
     return sameargs(args, r.b + 1, args, base + 1, k) && sameargs(args, r.b + k + 1, src, i, hi - i + 1)
 end
+# Small constant applications supply the complete argument tuple for comparison.
+@inline function sameargs(a, ai::Int, b::NTuple{N, Value}, bi::Int, n::Int)::Bool where {N}
+    for j in 0:(n - 1)
+        if @inbounds a[ai + j] != b[bi + j]
+            return false
+        end
+    end
+    return true
+end
 # Compare pairs as raw bits; the 64-bit loads require only Value's 4-byte alignment.
 const ARG_PAIR_EQUAL_IR = """
 %a = load i64, ptr %0, align 4
@@ -769,7 +825,7 @@ const ARG_PAIR_EQUAL_IR = """
 ret i8 %result
 """
 # Whether `n` values from `a` at `ai` equal those from `b` at `bi`.
-@inline function sameargs(a, ai::Int, b, bi::Int, n::Int)::Bool
+@inline function sameargs(a, ai::Int, b::Memory{Value}, bi::Int, n::Int)::Bool
     j = 0
     GC.@preserve a b while j + 1 < n
         pa = pointer(a, ai + j)
@@ -857,7 +913,7 @@ function addspine!(e::ExportEnv, slot::Int, key::UInt32, v::Value)::Value
 end
 @noinline function growspines!(e::ExportEnv)
     t = e.tables.spines
-    old, t.slots = regrown(t.space, e.rehash, t.slots, grownsize(length(t.slots)))
+    old, t.slots = regrown(t.space, e.rehash, t.slots, tablesize(length(t.slots)))
     mask = t.mask = length(t.slots) - 1
     for s in old
         if iszero(s)

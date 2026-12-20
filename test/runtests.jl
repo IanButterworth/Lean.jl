@@ -135,6 +135,16 @@ end
     @test verdict(replace(exporttext(x), "\"us\":[1,0]" => "\"us\":[ 0, 1 ]")) == 1
 end
 
+@testset "packed decimal indices preserve every pair of digits" begin
+    for pair in 0:99, position in 0:3
+        value = pair * 100^position
+        digits = UInt64(div(pair, 10) + 256 * rem(pair, 10)) << (16 * (3 - position))
+        @test K.swardigits(digits) == value
+    end
+    @test K.swardigits(0x0909090909090909) == 99_999_999
+    @test K.swardigits(0x0807060504030201) == 12_345_678
+end
+
 # Records of a layout other than the canonical one that must not be accepted.
 @testset "malformed records" begin
     text = exporttext(layoutexport())
@@ -1391,6 +1401,50 @@ end
     K.mksort(e, K.ZERO)
     @test head(e) != original
     @test K.constname(e, head(e)) == 7
+end
+
+@testset "short constant spines share the ordinary interner" begin
+    e = skipenv()
+    f = addnode!(e, K.ConstTerm, 7, 1)
+    prop = addnode!(e, K.SortTerm, K.ZERO)
+    arg = addnode!(e, K.Bound, 0)
+    one = addnode!(e, K.App, f, prop)
+    two = addnode!(e, K.App, one, arg)
+    head = K.evaluate(e, f, K.EMPTY, K.IDSUB)
+    p = K.mksort(e, K.ZERO)
+    x = K.mkvar(e, 0, p)
+    env = K.pushenv(e, K.EMPTY, x)
+    K.pushstack!(e, Val(:stack), p)
+    a = K.evaluate(e, one, env, K.IDSUB)
+    @test K.applyvalues(e, head, (p,)) == a
+    @test !K.isopen(e, a)
+    b = K.applyvalues(e, head, (p, x))
+    @test K.evaluate(e, two, env, K.IDSUB) == b
+    @test K.isopen(e, b)
+    @test K.applyval(e, a, x) == b
+    @test K.constspine(e, head, (x, p)) != b
+    @test K.constspine(e, head, (p, p)) != b
+    @test length(e.stack) == 1
+    @test e.stack[1] == p
+end
+
+@testset "single-argument redex checks the domain and preserves both stacks" begin
+    e = skipenv()
+    prop = addnode!(e, K.SortTerm, K.ZERO)
+    bound = addnode!(e, K.Bound, 0)
+    identity = addnode!(e, K.Lam, prop, bound)
+    good = addnode!(e, K.App, identity, bound)
+    bad = addnode!(e, K.App, identity, prop)
+    p = K.mksort(e, K.ZERO)
+    x = K.mkvar(e, 0, p)
+    env = K.pushenv(e, K.EMPTY, x)
+    K.pushstack!(e, Val(:exprstack), prop)
+    @test K.infer(e, good, env, K.IDSUB, true) == p
+    @test K.evaluate(e, good, env, K.IDSUB) == x
+    @test length(e.exprstack) == 1
+    @test e.exprstack[1] == prop
+    @test length(e.stack) == 0
+    @test_throws K.Verdict K.infer(e, bad, env, K.IDSUB, true)
 end
 
 @testset "incremental spine hashes respect prefix boundaries" begin

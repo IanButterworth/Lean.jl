@@ -124,10 +124,7 @@ function memopayload(entries::Memory, key, h::UInt64)
     i = (h & mask) % Int + 1
     return @inbounds while true
         x = entries[i]
-        if matches(x, key)
-            return x.val
-        end
-        if iszero(x.val)
+        if iszero(x.val) || matches(x, key)
             return x.val
         end
         i = (i & mask) + 1
@@ -153,9 +150,14 @@ function memoput!(m::Memo{S}, key, h::UInt64, v)::Bool where {S}
         i = (i & mask) + 1
     end
 end
+# Grow probe tables in larger steps than the append-only store. Rehashing
+# touches every occupied slot even when the backing space grows in place.
+function tablesize(n::Int)
+    return n < 1 << 23 ? 8n : 2n
+end
 # Rehash into a table of the next size; `scratch` may stage the old entries.
 function grow!(m::Memo{S}, scratch::Space) where {S}
-    old, entries = regrown(m.space, scratch, m.entries, grownsize(length(m.entries)))
+    old, entries = regrown(m.space, scratch, m.entries, tablesize(length(m.entries)))
     mask = length(entries) - 1
     for x in old
         if iszero(x.val)
@@ -217,7 +219,7 @@ function envinsert!(m::EnvTable, slot::Int, env::UInt32)::Bool
     return 2m.count > length(m.slots)
 end
 function grow!(m::EnvTable, scratch::Space, envs::Memory{EnvRec})
-    old, m.slots = regrown(m.space, scratch, m.slots, grownsize(length(m.slots)))
+    old, m.slots = regrown(m.space, scratch, m.slots, tablesize(length(m.slots)))
     mask = length(m.slots) - 1
     for x in old
         if iszero(x)

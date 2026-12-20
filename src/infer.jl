@@ -135,12 +135,17 @@ function followpis(e, r, n, x, i, base, env, sub, check)
     end
     return
 end
+# Expose the domain and check one argument before choosing the Pi instantiation path.
+@cycleinline function preparearg(e, t, arg, env, sub, check)
+    p = @topi(e, t)
+    r = rec(e, p)
+    body = @inbounds e.nodes[r.a]
+    x = @spinearg(e, arg, env, sub, check, Value(r.b), body)
+    return p, r, body, x
+end
 @cycleinline function consumeargs(e, t, i, base, env, sub, check)
     while i > base
-        p = @topi(e, t)
-        r = rec(e, p)
-        body = @inbounds e.nodes[r.a]
-        x = @spinearg(e, e.exprstack[i], env, sub, check, Value(r.b), body)
+        p, r, body, x = @preparearg(e, t, e.exprstack[i], env, sub, check)
         i -= 1
         if i > base && fusible(e, p, x, r, body)
             t, i = followpis(e, r, body, x, i, base, env, sub, check)
@@ -150,6 +155,9 @@ end
     end
     return t
 end
+function sharedprefix(n::Node)
+    return usecount(n) >= 2 && shortspinelength(n) < SPINE_LIMIT
+end
 # Stop at a shared partial application and reuse its checked type. Saturated
 # lengths stay iterative, so the additional recursion is bounded per spine.
 @inline function collectargs!(e::ExportEnv, id::Int32)
@@ -158,13 +166,26 @@ end
         pushstack!(e, Val(:exprstack), n.b)
         id = n.a
         n = @inbounds e.nodes[id]
-        if usecount(n) >= 2 && shortspinelength(n) < SPINE_LIMIT
+        if sharedprefix(n)
             break
         end
     end
     return id, n
 end
-function inferspine(e::ExportEnv, id::Int32, env::Env, sub::Int32, check::Bool)::Value
+# Consume a single argument without reserving a slot on the expression stack.
+function inferone(e, app, head, env, sub, check)::Value
+    if check && head.tag == Lam
+        return inferredex(e, app.a, head, env, sub, app.b)
+    end
+    t = @infer(e, app.a, env, sub, check)
+    p, _, _, x = @preparearg(e, t, app.b, env, sub, check)
+    return @instpi(e, p, x)
+end
+function inferspine(e::ExportEnv, id::Int32, app::Node, env::Env, sub::Int32, check::Bool)::Value
+    head = @inbounds e.nodes[app.a]
+    if head.tag != App || sharedprefix(head)
+        return inferone(e, app, head, env, sub, check)
+    end
     base = length(e.exprstack)
     id, n = collectargs!(e, id)
     last = length(e.exprstack)
@@ -180,7 +201,7 @@ end
 @cycleinline function infernode(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, check::Bool)::Value
     tick!(e)
     if n.tag == App
-        return inferspine(e, id, env, sub, check)
+        return inferspine(e, id, n, env, sub, check)
     end
     if n.tag == Lam
         return inferlambda(e, id, n, env, sub, check)
