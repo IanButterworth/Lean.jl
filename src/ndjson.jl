@@ -51,32 +51,11 @@ function underbinder(body::ExprFacts)
     return (body.mask >> 1) | (UInt64(body.support > 64) << 63)
 end
 
-# The low two bits of packed count prefix uses. A use count below two
+# The low two bits of n.packed count prefix uses. Incrementing 0 or 1
 # cannot carry into the support bits. Only the importer writes this array.
-@static if Sys.ARCH === :x86_64
-    const PREFIX_INC_IR = raw"""
-    call void asm sideeffect "incw $0", "=*m,*m,~{flags}"(ptr elementtype(i16) %0, ptr elementtype(i16) %0)
-    ret void
-    """
-    @inline function incrementprefix!(address::Ptr{UInt16})
-        return Base.llvmcall(PREFIX_INC_IR, Cvoid, Tuple{Ptr{UInt16}}, address)
-    end
-else
-    @inline function incrementprefix!(address::Ptr{UInt16})
-        unsafe_store!(address, unsafe_load(address) + UInt16(1))
-        return nothing
-    end
-end
-
-# Store only the packed count and support. The checked index identifies
-# an existing, unshared-by-writers element, even if both operands are equal.
 @inline function recordprefix!(e, f, n)
     if n.tag == App && usecount(n) < 2
-        nodes = e.nodes
-        GC.@preserve nodes begin
-            address = Ptr{UInt16}(pointer(nodes, f) + fieldoffset(Node, 3))
-            incrementprefix!(address)
-        end
+        @inbounds e.nodes[f] = Node(n.tag, n.flags, n.packed + UInt16(1), n.a, n.b, n.c)
     end
     return nothing
 end

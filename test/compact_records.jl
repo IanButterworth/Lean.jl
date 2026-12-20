@@ -374,6 +374,19 @@ end
     end
 end
 
+@testset "digit mask on unaligned input" begin
+    bytes = fill(UInt8('0'), 64)
+    for offset in 1:32
+        for value in 0x00:0xff
+            bytes[2offset] = value
+            mask = GC.@preserve bytes K.nondigits32(pointer(bytes, offset + 1))
+            expected = 0x30 <= value <= 0x39 ? UInt32(0) : UInt32(1) << (offset - 1)
+            @test mask == expected
+            bytes[2offset] = UInt8('0')
+        end
+    end
+end
+
 @testset "dense application digit boundaries" begin
     p = K.T_APP.len + 1
     for a in (0, 9, 10, 123, 1234, 12345, 123456, 1234567, 99999999), f in (0, 1, 10, 9999999, 99999999)

@@ -71,12 +71,12 @@ function recycle!(m::Memo{S}) where {S}
     return nothing
 end
 
-pairhash(a::UInt64, b::UInt32)::UInt64 = mix(mix(UInt64(0xffffffff), a), UInt64(b))
+@inline pairhash(a::UInt64, b::UInt32)::UInt64 = mix(scopehash(a), UInt64(b))
 const Key = Tuple{UInt64, UInt32}
-function keyhash(k::Key)
+@inline function keyhash(k::Key)
     return pairhash(k[1], k[2])
 end
-function scopehash(key::UInt64)
+@inline function scopehash(key::UInt64)
     return mix(UInt64(0xffffffff), key)
 end
 function slothash(x::Entry)
@@ -201,7 +201,7 @@ end
 # Pack the two 32-bit handles in record order so an exact match on
 # little-endian machines can compare both with a single load.
 envpair(head::Value, tail::Env) = word(head) | (word(tail) << 32)
-envhash(head::Value, tail::Env)::UInt64 = mix(UInt64(0xffffffff), envpair(head, tail))
+envhash(head::Value, tail::Env)::UInt64 = scopehash(envpair(head, tail))
 # Return the interned environment or zero, and the slot where it belongs.
 function envlookup(m::EnvTable, envs::Memory{EnvRec}, head::Value, tail::Env)::Tuple{UInt32, Int}
     slots = m.slots

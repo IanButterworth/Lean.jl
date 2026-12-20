@@ -426,19 +426,6 @@ end
     return nothing
 end
 
-# Hashing uses the CRC32C instruction where the processor has one: one
-# instruction per word, with well-spread low bits for table indexing.
-@static if Sys.ARCH === :aarch64
-    crcstep(h::UInt32, x::UInt64)::UInt32 = ccall("llvm.aarch64.crc32cx", llvmcall, UInt32, (UInt32, UInt64), h, x)
-elseif Sys.ARCH === :x86_64
-    crcstep(h::UInt32, x::UInt64)::UInt32 =
-        ccall("llvm.x86.sse42.crc32.64.64", llvmcall, UInt64, (UInt64, UInt64), h, x) % UInt32
-else
-    function crcstep(h::UInt32, x::UInt64)::UInt32
-        y = (bitrotate(UInt64(h), 26) ⊻ x) * 0x9e3779b97f4a7c15
-        return (y ⊻ (y >> 32)) % UInt32
-    end
-end
 # Extend the running hash `a` by the word `b`.
 mix(a::UInt64, b::UInt64)::UInt64 = UInt64(crcstep(a % UInt32, b))
 word(v::Value)::UInt64 = UInt64(reinterpret(UInt32, v))
