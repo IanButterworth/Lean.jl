@@ -137,6 +137,18 @@ function skipwindow(e::ExportEnv, env::Env)::Env
     return env
 end
 
+# Reuse the last value if the current scope agrees on every slot the application
+# reads. Remember this scope so a repeated visit can skip the agreement check.
+@cycleinline function evalopen(e::ExportEnv, id::Int32, env::Env, sub::Int32)::Value
+    key = nodeword(id, sub)
+    h = scopehash(key)
+    last = memoget(table(e, Val(:agrees)), key, h)
+    if evalopenagrees(e, id, env, key, h, last)
+        return Value(last % UInt32)
+    end
+    return evalopenmiss(e, id, env, sub, key, h)
+end
+
 # The value of expression `id` in a scope; `n` is its node.
 @cycleinline function evaluate(e::ExportEnv, id::Int32, env::Env, sub::Int32, n::Node)::Value
     if n.tag == Bound
@@ -146,7 +158,7 @@ end
     if isclosed(n)
         env = EMPTY
     elseif n.tag == App
-        return evalopen(e, id, env, s)
+        return @evalopen(e, id, env, s)
     end
     key = EnvKey(id, s, env)
     h = keyhash(key)

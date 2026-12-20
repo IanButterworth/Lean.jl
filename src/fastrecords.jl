@@ -52,7 +52,7 @@ function leadingdigits(word::UInt64)::Int
     return trailing_zeros(nondigit) >> 3
 end
 # The value of eight decimal digits, one per byte, most significant first.
-function swardigits(digits::UInt64)::Int
+function scalardigits(digits::UInt64)::Int
     # Form four pairs. Two independent products accumulate the alternating
     # pairs at their decimal weights in the high word, without low-word carry.
     pairs = digits * UInt64(10) + (digits >> 8)
@@ -60,6 +60,29 @@ function swardigits(digits::UInt64)::Int
     odd = (pairs & mask) * ((UInt64(1_000_000) << 32) + UInt64(100))
     even = ((pairs >> 16) & mask) * ((UInt64(10_000) << 32) + UInt64(1))
     return Int((odd + even) >> 32)
+end
+# Two packed dot products combine adjacent decimal digits into pairs, then
+# into groups of four. The input already has leading zeroes and no ASCII bits.
+@static if Sys.ARCH === :x86_64 && isdefined(Base, Symbol("@cpu_supports"))
+    @inline function swardigits(digits::UInt64)::Int
+        if !(Base.@cpu_supports x86_64 ssse3)
+            return scalardigits(digits)
+        end
+        bytes = reinterpret(NTuple{16, VecElement{UInt8}}, UInt128(digits))
+        tens = ntuple(i -> VecElement(Int8(isodd(i) ? 10 : 1)), Val(16))
+        pairs = ccall(
+            "llvm.x86.ssse3.pmadd.ub.sw.128", llvmcall, NTuple{8, VecElement{Int16}},
+            (NTuple{16, VecElement{UInt8}}, NTuple{16, VecElement{Int8}}), bytes, tens,
+        )
+        hundreds = ntuple(i -> VecElement(Int16(isodd(i) ? 100 : 1)), Val(8))
+        groups = ccall(
+            "llvm.x86.sse2.pmadd.wd", llvmcall, NTuple{4, VecElement{Int32}},
+            (NTuple{8, VecElement{Int16}}, NTuple{8, VecElement{Int16}}), pairs, hundreds,
+        )
+        return 10000 * groups[1].value + groups[2].value
+    end
+else
+    swardigits(digits::UInt64) = scalardigits(digits)
 end
 const DIGIT_BITS = 0x0f0f0f0f0f0f0f0f
 
@@ -186,11 +209,15 @@ const T_IE_KEY = Token(",\"ie\":")
 const T_CONST = Token("{\"const\":{\"name\":")
 const T_US = Token(",\"us\":[")
 
-# Match a known seven- or eight-digit expression ID and the record terminator.
+# Match a known six- to eight-digit expression ID and the record terminator.
 function predictapp(base::Ptr{UInt8}, p::Int, id::Int)::Int
     hi, lo = divrem(id, 10000)
     digits = UInt64(@inbounds DECIMAL4[hi + 1]) | (UInt64(@inbounds DECIMAL4[lo + 1]) << 32)
     q = base + p - 1
+    if id < 1_000_000
+        expected = (digits >> 16) | 0x0a7d000000000000
+        return load64(q) == expected ? p + 8 : 0
+    end
     if id < 10_000_000
         expected = (digits >> 8) | 0x7d00000000000000
         return (load64(q) == expected && unsafe_load(q + 8) == 0x0a) ? p + 9 : 0
@@ -281,8 +308,16 @@ end
     return true
 end
 
-# Both operands precede the next dense ID. Their cached flags combine in the
-# same way as the corresponding expression facts.
+# Both operands precede the new node. Pack the support and all flags from
+# their cached facts; saturated supports sort after every exact one.
+@inline function denseapplication(fnode::Node, anode::Node, f::Int32, a::Int32)
+    support = max(fnode.packed, anode.packed) & ~UInt16(0x0003)
+    spine = min(shortspinelength(fnode) + 0x01, SPINE_LIMIT)
+    closed = fnode.flags & anode.flags & CLOSED
+    depends = (fnode.flags | anode.flags) & (LEVELDEP | READSZERO)
+    return Node(App, (spine << 3) | closed | depends, support, f, a, operandcode(anode))
+end
+
 @inline function pushdenseapp!(e::ExportEnv, fn::Int, arg::Int)
     f, a = Int32(fn + 1), Int32(arg + 1)
     @inbounds begin
@@ -290,18 +325,67 @@ end
         push!(e.masks, e.masks[f] | e.masks[a])
     end
     recordprefix!(e, f, fnode)
-    # Saturated supports order after every exact one, so packed fields combine directly.
-    support = max(fnode.packed, anode.packed) & ~UInt16(0x0003)
-    if support == packedsupport(SUPPORT_SATURATED)
+    n = denseapplication(fnode, anode, f, a)
+    if n.packed == packedsupport(SUPPORT_SATURATED)
         widenapplication!(e, f, a)
     end
-    spine = min(shortspinelength(fnode) + 0x01, SPINE_LIMIT)
-    closed = fnode.flags & anode.flags & CLOSED
-    depends = (fnode.flags | anode.flags) & (LEVELDEP | READSZERO)
-    bound = anode.tag == Bound ? anode.a + Int32(1) : Int32(0)
-    push!(e.nodes, Node(App, (spine << 3) | closed | depends, support, f, a, bound))
+    push!(e.nodes, n)
     return nothing
 end
+
+# Within a dense run only the first id slots are initialized. Never use
+# the reserved array length for a reference or for checking a new ID.
+@inline function storeapp!(e, id, fn, arg)
+    f, a = (fn + 1) % Int32, (arg + 1) % Int32
+    @inbounds begin
+        fnode, anode = e.nodes[f], e.nodes[a]
+        n = denseapplication(fnode, anode, f, a)
+        if n.packed == packedsupport(SUPPORT_SATURATED)
+            return false
+        end
+        recordprefix!(e, f, fnode)
+        e.masks[id + 1] = e.masks[f] | e.masks[a]
+        e.nodes[id + 1] = n
+    end
+    return true
+end
+
+# Consume at most the reserved slots. Leave all irregular records, including
+# wide supports and sparse references, to the normal single-record path.
+@inline function fillapps!(e, base, p, last, id, limit)
+    while (p <= last && id < limit)
+        if !hastoken(base, p, T_APP)
+            break
+        end
+        arg, fn, start = appfields(base, p + T_APP.len)
+        if start == 0 || max(arg, fn) >= id
+            break
+        end
+        next = predictapp(base, start, id)
+        if next == 0 || !storeapp!(e, id, fn, arg)
+            break
+        end
+        p = next
+        id += 1
+    end
+    return p, id
+end
+
+# Grow both arrays once per run, then expose only the initialized prefix.
+@noinline function apprun!(e::ExportEnv, base, p, last)
+    id = length(e.nodes)
+    if !(100_000 <= id < 100_000_000 && e.termids.firstgap == typemax(Int32))
+        return p, 0
+    end
+    limit = min(id + 256, 100_000_000)
+    resize!(e.nodes, limit)
+    resize!(e.masks, limit)
+    q, count = fillapps!(e, base, p, last, id, limit)
+    resize!(e.nodes, count)
+    resize!(e.masks, count)
+    return q, count - id
+end
+
 # Record the exact support of the application just appended when it saturates.
 @noinline function widenapplication!(e::ExportEnv, f::Int32, a::Int32)
     e.widesupports[Int32(length(e.masks))] = max(exprfacts(e, f).support, exprfacts(e, a).support)
@@ -309,7 +393,7 @@ end
 end
 @inline function trydenseapp!(e::ExportEnv, base::Ptr{UInt8}, start::Int, fn::Int, arg::Int)::Int
     id = length(e.nodes)
-    if 1_000_000 <= id < 100_000_000 && e.termids.firstgap == typemax(Int32) && fn < id && arg < id
+    if 100_000 <= id < 100_000_000 && e.termids.firstgap == typemax(Int32) && fn < id && arg < id
         j = predictapp(base, start, id)
         if j != 0
             pushdenseapp!(e, fn, arg)

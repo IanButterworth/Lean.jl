@@ -69,14 +69,28 @@ const KSENTINEL = 0x0b
 #             closure yields the type of its body instead of its value
 # `open` records whether the value can mention a free local.
 struct Rec
-    kind::UInt8
-    open::Bool
-    pi::Bool
-    typed::Bool
+    flags::UInt32
     a::Int32
     b::Int32
     c::Int32
     d::Int32
+end
+# Store the four tags together so appending a record only needs one header store.
+function Rec(kind::UInt8, open::Bool, pi::Bool, typed::Bool, a, b, c, d)
+    flags = UInt32(kind) | (UInt32(open) << 8) | (UInt32(pi) << 9) | (UInt32(typed) << 10)
+    return Rec(flags, Int32(a), Int32(b), Int32(c), Int32(d))
+end
+@inline function Base.getproperty(r::Rec, name::Symbol)
+    if name === :kind
+        return getfield(r, :flags) % UInt8
+    elseif name === :open
+        return !iszero(getfield(r, :flags) & 0x0100)
+    elseif name === :pi
+        return !iszero(getfield(r, :flags) & 0x0200)
+    elseif name === :typed
+        return !iszero(getfield(r, :flags) & 0x0400)
+    end
+    return getfield(r, name)
 end
 function Rec(kind::UInt8, open::Bool, a::Integer, b::Integer = 0, c::Integer = 0, d::Integer = 0)
     return Rec(kind, open, false, false, a, b, c, d)

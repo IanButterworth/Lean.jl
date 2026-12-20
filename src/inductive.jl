@@ -80,7 +80,12 @@ function rigidspine(e::ExportEnv, a::Value, b::Value)::Bool
     if !(nargs(e, a) == nargs(e, b) && rigidshape(e, apphead(e, a), apphead(e, b)))
         return false
     end
-    return all(i -> rigid(e, argument(e, a, i), argument(e, b, i)), 1:nargs(e, a))
+    for i in 1:nargs(e, a)
+        if !rigid(e, argument(e, a, i), argument(e, b, i))
+            return false
+        end
+    end
+    return true
 end
 # Whether any argument of the spine `v` mentions `id`. Arguments are read afresh
 # because checking may grow the store.

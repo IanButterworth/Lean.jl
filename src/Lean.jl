@@ -1,7 +1,7 @@
 module Lean
 
 using TOML: TOML
-using SHA: sha256
+using OpenSSL_jll: libcrypto
 
 export check, Verdict
 

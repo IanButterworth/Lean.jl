@@ -133,7 +133,15 @@ function fingerprintkey(x)
     return sprint(writefingerprint, x)
 end
 function digest(x)
-    return bytes2hex(sha256(fingerprintkey(x)))
+    data = fingerprintkey(x)
+    output = Vector{UInt8}(undef, 32)
+    result = ccall(
+        (:SHA256, libcrypto), Ptr{UInt8}, (Ptr{UInt8}, Csize_t, Ptr{UInt8}), data, sizeof(data), output,
+    )
+    if result == C_NULL
+        error("SHA-256 computation failed")
+    end
+    return bytes2hex(output)
 end
 function groupnames(e::ExportEnv, kind, d)
     if !(kind == "inductive")

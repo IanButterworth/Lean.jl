@@ -260,3 +260,70 @@ end
         @test verdict(twodefs(first, second)) == 1
     end
 end
+
+@testset "eight packed digits" begin
+    for n in (0, 9, 10, 99, 100, 999, 1000, 9999, 10000, 99999, 999999, 10^6, 10^7, 99999999)
+        text = lpad(string(n), 8, '0')
+        digits = foldr((c, x) -> (x << 8) | UInt64(c - '0'), text; init = UInt64(0))
+        @test K.swardigits(digits) == K.scalardigits(digits) == n
+    end
+end
+
+# Leave enough space for the same lookahead as importblock!.
+function denseblock(text)
+    bytes = collect(codeunits(text))
+    return append!(bytes, zeros(UInt8, K.BLOCK_PAD))
+end
+
+function densefixture()
+    e = K.ExportEnv()
+    K.addnode!(e, 0, K.Node(K.Bound, Int32(0)))
+    append!(e.nodes, fill(e.nodes[1], 99999))
+    append!(e.masks, fill(e.masks[1], 99999))
+    return e
+end
+
+function apptext(id, f = id - 1, a = 0)
+    return "{\"app\":{\"arg\":$a,\"fn\":$f},\"ie\":$id}\n"
+end
+
+@testset "compact runs only expose validated references" begin
+    e = densefixture()
+    records = join(apptext(i) for i in 100000:100300)
+    buf = denseblock(records)
+    @test K.importblock!(K.checkgroup!, e, buf, sizeof(records), 0) == 301
+    @test length(e.nodes) == length(e.masks) == 100301
+    @test e.nodes[end].a == 100300
+    @test e.nodes[end].b == 1
+    @test K.shortspinelength(e.nodes[end]) == K.SPINE_LIMIT
+    @test K.usecount(e.nodes[end - 1]) == 1
+    @test e.masks[end] == 1
+    for row in (apptext(100301, 100301), apptext(100301, 0, 100302), apptext(100300), apptext(100301, 0, "00"))
+        bytes = denseblock(row)
+        @test_throws K.Verdict K.importblock!(K.checkgroup!, e, bytes, sizeof(row), 0)
+        @test length(e.nodes) == length(e.masks) == 100301
+    end
+    next = denseblock(apptext(100301))
+    @test K.importblock!(K.checkgroup!, e, next, sizeof(apptext(100301)), 0) == 1
+end
+
+@testset "operand codes preserve universe dependence" begin
+    e = densefixture()
+    @test K.operandcode(e.nodes[1]) == 1
+    for flags in (K.CLOSED, K.CLOSED | K.LEVELDEP)
+        @test K.operandcode(K.Node(K.App, flags, 1, 1, 0)) == 0
+    end
+    @test K.operandcode(K.Node(K.App, K.READSZERO, 1, 1, 0)) == -2
+    @test K.operandcode(K.Node(K.App, K.READSZERO | K.LEVELDEP, 1, 1, 0)) == -1
+    bytes = denseblock(apptext(100000) * apptext(100001, 0, 100000))
+    @test K.importblock!(K.checkgroup!, e, bytes, length(bytes) - K.BLOCK_PAD, 0) == 2
+    @test e.nodes[end].c == -2
+end
+
+@testset "packed semantic value flags" begin
+    for kind in (K.KAPP, K.KBINDER), captures in (false, true), pi in (false, true), typed in (false, true)
+        r = K.Rec(kind, captures, pi, typed, 1, 2, 3, typemin(Int32))
+        @test (r.kind, r.open, r.pi, r.typed) == (kind, captures, pi, typed)
+        @test (r.a, r.b, r.c, r.d) == (1, 2, 3, typemin(Int32))
+    end
+end

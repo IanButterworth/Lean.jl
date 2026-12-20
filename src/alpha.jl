@@ -243,7 +243,7 @@ end
 function closurefingerprint(e::ExportEnv, r::Rec, shape::AlphaShape, binder::Bool)::Union{Nothing, UInt64}
     env = Env(r.c)
     n = envsize(e, env)
-    flags = Int32(r.kind) | (Int32(r.pi) << 8) | (Int32(r.typed) << 9)
+    flags = Int32(r.flags & 0x06ff)
     h = mix(mix(UInt64(0xffffffff), nodeword(shape.shape, r.d)), nodeword(r.b, flags))
     for slot in shape.slots
         if binder && slot == 0
