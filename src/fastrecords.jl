@@ -64,25 +64,48 @@ end
 # Two packed dot products combine adjacent decimal digits into pairs, then
 # into groups of four. The input already has leading zeroes and no ASCII bits.
 @static if Sys.ARCH === :x86_64 && isdefined(Base, Symbol("@cpu_supports"))
-    @inline function swardigits(digits::UInt64)::Int
-        if !(Base.@cpu_supports x86_64 ssse3)
-            return scalardigits(digits)
-        end
-        bytes = reinterpret(NTuple{16, VecElement{UInt8}}, UInt128(digits))
+    @inline function decimalgroups(x::UInt64, y::UInt64)
+        bytes = reinterpret(NTuple{16, VecElement{UInt8}}, (x, y))
         tens = ntuple(i -> VecElement(Int8(isodd(i) ? 10 : 1)), Val(16))
         pairs = ccall(
             "llvm.x86.ssse3.pmadd.ub.sw.128", llvmcall, NTuple{8, VecElement{Int16}},
             (NTuple{16, VecElement{UInt8}}, NTuple{16, VecElement{Int8}}), bytes, tens,
         )
         hundreds = ntuple(i -> VecElement(Int16(isodd(i) ? 100 : 1)), Val(8))
-        groups = ccall(
+        return ccall(
             "llvm.x86.sse2.pmadd.wd", llvmcall, NTuple{4, VecElement{Int32}},
             (NTuple{8, VecElement{Int16}}, NTuple{8, VecElement{Int16}}), pairs, hundreds,
         )
+    end
+    @inline function swardigits(digits::UInt64)::Int
+        if !(Base.@cpu_supports x86_64 ssse3)
+            return scalardigits(digits)
+        end
+        groups = decimalgroups(digits, UInt64(0))
         return 10000 * groups[1].value + groups[2].value
+    end
+
+    # The four groups fit in signed 16 bits (0..9999). One final
+    # multiply-add per lane gives two independent eight-digit indices.
+    @inline function decimalpair(x::UInt64, y::UInt64)
+        if !(Base.@cpu_supports x86_64 ssse3)
+            return scalardigits(x), scalardigits(y)
+        end
+        groups = decimalgroups(x, y)
+        packed = ccall(
+            "llvm.x86.sse2.packssdw.128", llvmcall, NTuple{8, VecElement{Int16}},
+            (NTuple{4, VecElement{Int32}}, NTuple{4, VecElement{Int32}}), groups, groups,
+        )
+        weights = ntuple(i -> VecElement(Int16(isodd(i) ? 10000 : 1)), Val(8))
+        ids = ccall(
+            "llvm.x86.sse2.pmadd.wd", llvmcall, NTuple{4, VecElement{Int32}},
+            (NTuple{8, VecElement{Int16}}, NTuple{8, VecElement{Int16}}), packed, weights,
+        )
+        return Int(ids[1].value), Int(ids[2].value)
     end
 else
     swardigits(digits::UInt64) = scalardigits(digits)
+    decimalpair(x, y) = (scalardigits(x), scalardigits(y))
 end
 const DIGIT_BITS = 0x0f0f0f0f0f0f0f0f
 
@@ -212,7 +235,10 @@ const T_US = Token(",\"us\":[")
 # Match a known six- to eight-digit expression ID and the record terminator.
 function predictapp(base::Ptr{UInt8}, p::Int, id::Int)::Int
     hi, lo = divrem(id, 10000)
-    digits = UInt64(@inbounds DECIMAL4[hi + 1]) | (UInt64(@inbounds DECIMAL4[lo + 1]) << 32)
+    return predictapp(base, p, id, UInt64(@inbounds DECIMAL4[hi + 1]), lo)
+end
+@inline function predictapp(base, p, id, prefix, lo)
+    digits = prefix | (UInt64(@inbounds DECIMAL4[lo + 1]) << 32)
     q = base + p - 1
     if id < 1_000_000
         expected = (digits >> 16) | 0x0a7d000000000000
@@ -392,8 +418,7 @@ end
     if (na > 1 && x & 0xff == 0x30) || (nf > 1 && y & 0xff == 0x30)
         return 0, 0, 0
     end
-    a = swardigits((x & DIGIT_BITS) << ((-8na) & 63))
-    f = swardigits((y & DIGIT_BITS) << ((-8nf) & 63))
+    a, f = decimalpair((x & DIGIT_BITS) << ((-8na) & 63), (y & DIGIT_BITS) << ((-8nf) & 63))
     return a, f, q + nf + T_IE.len
 end
 
@@ -404,7 +429,7 @@ end
 
 # Consume at most the reserved slots. Leave all irregular records, including
 # wide supports and sparse references, to the normal single-record path.
-@inline function fillapps!(e, base, p, last, id, limit)
+@inline function fillapps!(e, base, p, last, id, limit, prefix, first)
     while (p <= last && id < limit)
         if !hastoken(base, p, T_APP)
             break
@@ -413,7 +438,7 @@ end
         if start == 0 || max(arg, fn) >= id
             break
         end
-        next = predictapp(base, start, id)
+        next = predictapp(base, start, id, prefix, id - first)
         if next == 0 || !storeapp!(e, id, fn, arg)
             break
         end
@@ -429,12 +454,17 @@ end
     if !(100_000 <= id < 100_000_000 && e.termids.firstgap == typemax(Int32))
         return p, 0
     end
-    limit = min(id + 256, 100_000_000)
-    resize!(e.nodes, limit)
-    resize!(e.masks, limit)
-    q, count = fillapps!(e, base, p, last, id, limit)
-    resize!(e.nodes, count)
-    resize!(e.masks, count)
+    # Keep the high four digits fixed for the run. The next carry is
+    # also an upper bound on the number of slots that can be filled.
+    hi, lo = divrem(id, 10000)
+    prefix = UInt64(@inbounds DECIMAL4[hi + 1])
+    first = id - lo
+    limit = min(id + 256, first + 10000)
+    @inline resize!(e.nodes, limit)
+    @inline resize!(e.masks, limit)
+    q, count = fillapps!(e, base, p, last, id, limit, prefix, first)
+    @inline resize!(e.nodes, count)
+    @inline resize!(e.masks, count)
     return q, count - id
 end
 

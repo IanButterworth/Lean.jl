@@ -269,6 +269,18 @@ end
     end
 end
 
+# Reverse the two groups in the second lane to catch cross-lane reads.
+@testset "paired decimal groups" begin
+    for i in 0:9999
+        j = 9999 - i
+        a = UInt64(K.DECIMAL4[i + 1])
+        b = UInt64(K.DECIMAL4[j + 1])
+        x = (a | (b << 32)) & K.DIGIT_BITS
+        y = (b | (a << 32)) & K.DIGIT_BITS
+        @test K.decimalpair(x, y) == (10000i + j, 10000j + i)
+    end
+end
+
 # Leave enough space for the same lookahead as importblock!.
 function denseblock(text)
     bytes = collect(codeunits(text))
@@ -307,6 +319,20 @@ end
     @test K.importblock!(K.checkgroup!, e, next, sizeof(apptext(100301)), 0) == 1
 end
 
+@testset "dense runs restart at the four-digit carry" begin
+    e = densefixture()
+    append!(e.nodes, fill(e.nodes[1], 9998))
+    append!(e.masks, fill(e.masks[1], 9998))
+    text = join(apptext(i) for i in 109998:110002)
+    bytes = denseblock(text)
+    @test K.importblock!(K.checkgroup!, e, bytes, sizeof(text), 0) == 5
+    @test length(e.nodes) == length(e.masks) == 110003
+    for i in 109998:110002
+        @test e.nodes[i + 1].a == i
+        @test e.nodes[i + 1].b == 1
+    end
+end
+
 @testset "operand codes preserve universe dependence" begin
     e = densefixture()
     @test K.operandcode(e.nodes[1]) == 1
@@ -318,6 +344,26 @@ end
     bytes = denseblock(apptext(100000) * apptext(100001, 0, 100000))
     @test K.importblock!(K.checkgroup!, e, bytes, length(bytes) - K.BLOCK_PAD, 0) == 2
     @test e.nodes[end].c == -2
+end
+
+@testset "operand cache distinguishes captured environments" begin
+    e = skipenv()
+    prop = addnode!(e, K.SortTerm, K.ZERO)
+    x = addnode!(e, K.Bound, 0)
+    pi = addnode!(e, K.Pi, x, prop)
+    p = K.evaluate(e, prop, K.EMPTY, K.IDSUB)
+    q = K.mkvar(e, 0, p)
+    left = K.pushenv(e, K.EMPTY, p)
+    right = K.pushenv(e, K.EMPTY, q)
+    @test left != right
+    @test K.pushenv(e, left, p) != K.pushenv(e, right, p)
+    @test K.pushenv(e, K.EMPTY, p) == left
+    for id in (prop, x, pi)
+        app = e.nodes[addnode!(e, K.App, x, id)]
+        for env in (left, right, left)
+            @test K.evalarg(e, app, env, K.IDSUB) == K.evaluate(e, id, env, K.IDSUB)
+        end
+    end
 end
 
 @testset "packed semantic value flags" begin

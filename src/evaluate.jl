@@ -395,7 +395,11 @@ end
     elseif n.c < 0
         return @evalopen(e, n.b, env, n.c == -1 ? sub : IDSUB)
     end
-    return evaluate(e, n.b, env, sub)
+    # A zero operand code rules out both a bound variable and an open
+    # application. Only the environment and universe arguments need trimming.
+    arg = termnode(e, n.b)
+    s = leveldependent(arg) ? sub : IDSUB
+    return @evalcached(e, n.b, isclosed(arg) ? EMPTY : env, s)
 end
 # `ite α c h t f` of the validated prelude `ite` evaluates only the branch its instance selects,
 # when the instance reduces to a constructor within a small budget. NONE means evaluate normally.
