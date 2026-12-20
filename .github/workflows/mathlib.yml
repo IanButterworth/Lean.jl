@@ -2,7 +2,7 @@ name: Full Mathlib instructions
 
 on:
   pull_request:
-    branches: [feat/lean-4.38-kernel]
+    branches: [main]
 
 permissions:
   contents: read
@@ -14,12 +14,12 @@ concurrency:
 env:
   EXPORT_SHA: 69b9d2463f562f5aef126a74b64629fe55922370edccbbf00540c9c25a46c290
   HYPERLEAN_SHA: cecaeb32b95d03f387c3119e6b39e521790dc844
-  BEFORE_SIMD: d68c7e2595494d098a815c05d3f9b7b27d588b41
+  NANO_SHA: 6d2c5a9a5290621d9a63756a28f167dc49e28c9f
   OPENBLAS_NUM_THREADS: '1'
 
 jobs:
   export:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'perf/mathlib-4.38-instructions'
+    if: github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'perf/mathlib-')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -54,7 +54,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        vm: [1, 2, 3, 4]
+        vm: [1, 2, 3, 4, 5, 6]
     outputs:
       measured: ${{ steps.count.outputs.measured }}
     steps:
@@ -94,7 +94,6 @@ jobs:
           echo "$EXPORT_SHA  Mathlib.ndjson" | sha256sum -c -
           git rev-parse HEAD
           git worktree add --detach "$RUNNER_TEMP/base" "$BASE"
-          git worktree add --detach "$RUNNER_TEMP/before-simd" "$BEFORE_SIMD"
           git clone https://github.com/seanyang0813/hyperlean.git "$RUNNER_TEMP/hyperlean"
           cd "$RUNNER_TEMP/hyperlean"
           git checkout --detach "$HYPERLEAN_SHA"
@@ -106,10 +105,21 @@ jobs:
           bash scripts/build-pgo.sh
           sha256sum target/release/hyperlean
           julia --version
-          for project in "$RUNNER_TEMP/base" "$RUNNER_TEMP/before-simd" "$GITHUB_WORKSPACE"; do
+          for project in "$RUNNER_TEMP/base" "$GITHUB_WORKSPACE"; do
             julia -O3 --min-optlevel=3 --inline=yes --startup-file=no --threads=1 --project="$project" -e 'using Lean'
           done
-      - name: Count all four complete checks on one logical CPU
+      - name: Build nano-lean with its release PGO recipe
+        if: steps.probe.outputs.available == 'true'
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch v0.4.9 https://github.com/sdiehl/nano-lean.git "$RUNNER_TEMP/nano"
+          cd "$RUNNER_TEMP/nano"
+          test "$(git rev-parse HEAD)" = "$NANO_SHA"
+          rustc -V
+          rustup component add llvm-tools-preview
+          bash scripts/pgo.sh
+          sha256sum target/release/nl-fast
+      - name: Count complete checks on one logical CPU
         if: steps.probe.outputs.available == 'true'
         id: count
         run: bash bench/full-mathlib.sh
