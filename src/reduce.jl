@@ -91,7 +91,10 @@ end
 function reduceproj(e::ExportEnv, name::Int32, index::Int32, source::Value)::Value
     s = whnf(e, source)
     if isstring(e, s)
-        (s = whnf(e, expandstring(e, literal(e, s))))
+        if e.renovation && index == 0 && name == first(e.stringops)
+            return bytearrayvalue(e, codeunits(literal(e, s)))
+        end
+        s = whnf(e, expandstring(e, literal(e, s)))
     end
     return ctorfield(e, name, index, s)
 end
@@ -128,7 +131,7 @@ end
 # The major premise of a recursor application, prepared for matching a rule.
 function iotamajor(e::ExportEnv, r::RecInfo, v::Value, major::Int)::Value
     m = argument(e, v, major)
-    if r.k
+    if r.k && !isempty(r.rules)
         m = ctorwhenk(e, r, m)
     end
     return majorview(e, r, whnfmajor(e, r, m))
@@ -256,7 +259,7 @@ end
 function structeta(e::ExportEnv, ctor::Int32, m::Value)::Value
     family, np, nf = e.constructors[ctor]
     st = get(e.structures, family, nothing)
-    if isnothing(st) || st.recursive || st.indexed
+    if isnothing(st) || !st.eta
         return m
     end
     ty = whnf(e, valuetype(e, m))
@@ -267,7 +270,7 @@ function structeta(e::ExportEnv, ctor::Int32, m::Value)::Value
     if !(isconst(e, head) && constname(e, head) == family)
         return m
     end
-    if (isprop(e, ty) && !st.proofeta) || length(arguments(e, ty)) != np
+    if (!e.renovation && isprop(e, ty) && !st.proofeta) || length(arguments(e, ty)) != np
         return m
     end
     return etaexpand(e, ctor, family, nf, ty, head, m)

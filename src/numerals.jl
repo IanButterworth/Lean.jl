@@ -21,6 +21,9 @@ function stringpath(e::ExportEnv, xs...)::Int32
         id = get(e.parts, (id, x), Int32(0))
     end
     if !(haskey(e.declarations, id))
+        if id in e.unsafenames
+            undeclared(e, id)
+        end
         decline("missing string literal primitive")
     end
     return id
@@ -346,4 +349,56 @@ function certifiedcompare(a::Arithmetic, f, op::Symbol)::Bool
         eq(a, call(a, f, a.zero, s(a, a.y)), c(a, op == :ble ? tid : fid)) &&
         eq(a, call(a, f, s(a, a.x), a.zero), c(a, fid)) &&
         eq(a, call(a, f, s(a, a.x), s(a, a.y)), call(a, f, a.x, a.y))
+end
+
+# Validate the entire constructor chain before expanding a literal into kernel terms.
+function bytearraytype(e)
+    star = mksort(e, universe!(e.universes, LSucc, ZERO))
+    byte, bytes = stringpath(e, "UInt8"), stringpath(e, "ByteArray")
+    samestringtype(e, primitivetype(e, byte, NOLEVELS), star)
+    samestringtype(e, primitivetype(e, bytes, NOLEVELS), star)
+    u = mkconst(e, byte, NOLEVELS)
+    nat = naturals(e)
+    ofnat = primitivetype(e, stringpath(e, "UInt8", "ofNat"), NOLEVELS)
+    samestringtype(e, specialize(e, ofnat, mkvar(e, 0, nat), nat), u)
+    list = bytecontainer(e, "List", u, star)
+    array = bytecontainer(e, "Array", u, star)
+    checkbyteconstructors(e, u, star, list, array, mkconst(e, bytes, NOLEVELS))
+    return mkconst(e, bytes, NOLEVELS)
+end
+
+function bytecontainer(e, name, u, star)
+    id = stringpath(e, name)
+    us = Int32[ZERO]
+    samestringtype(e, specialize(e, primitivetype(e, id, us), u, star), star)
+    return applyval(e, mkconst(e, id, us), u)
+end
+
+function checkbyteconstructors(e, u, star, list, array, bytes)
+    us = Int32[ZERO]
+    nil = primitivetype(e, stringpath(e, "List", "nil"), us)
+    samestringtype(e, specialize(e, nil, u, star), list)
+    cons = primitivetype(e, stringpath(e, "List", "cons"), us)
+    tail = specialize(e, specialize(e, cons, u, star), mkvar(e, 0, u), u)
+    xs = mkvar(e, 1, list)
+    samestringtype(e, specialize(e, tail, xs, list), list)
+    arr = primitivetype(e, stringpath(e, "Array", "mk"), us)
+    samestringtype(e, specialize(e, specialize(e, arr, u, star), xs, list), array)
+    ctor = primitivetype(e, stringpath(e, "ByteArray", "mk"), NOLEVELS)
+    return samestringtype(e, specialize(e, ctor, mkvar(e, 0, array), array), bytes)
+end
+
+function bytearrayvalue(e, data)
+    bytearraytype(e)
+    byte = mkconst(e, stringpath(e, "UInt8"), NOLEVELS)
+    ofnat = mkconst(e, stringpath(e, "UInt8", "ofNat"), NOLEVELS)
+    us = Int32[ZERO]
+    xs = applyval(e, mkconst(e, stringpath(e, "List", "nil"), us), byte)
+    cons = applyval(e, mkconst(e, stringpath(e, "List", "cons"), us), byte)
+    for b in Iterators.reverse(data)
+        x = applyval(e, ofnat, mknat(e, UInt64(b)))
+        xs = apply(e, cons, (x, xs))
+    end
+    arr = apply(e, mkconst(e, stringpath(e, "Array", "mk"), us), (byte, xs))
+    return applyval(e, mkconst(e, stringpath(e, "ByteArray", "mk"), NOLEVELS), arr)
 end

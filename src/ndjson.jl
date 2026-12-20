@@ -173,8 +173,16 @@ function decodeotherexpr(e::ExportEnv, r)
     elseif haskey(r, "proj")
         d = r["proj"]
         Node(Proj, name(e, d["typeName"]), nat(d["idx"]), term(e, d["struct"]))
-    elseif haskey(r, "natVal") || haskey(r, "strVal")
+    else
+        decodeliteralorannotation(e, r)
+    end
+end
+
+function decodeliteralorannotation(e, r)
+    return if haskey(r, "natVal") || haskey(r, "strVal")
         decodeliteral(e, r)
+    elseif e.renovation && haskey(r, "byteArrayVal")
+        return decodebytes(e, r["byteArrayVal"])
     elseif haskey(r, "mdata")
         Node(Annot, term(e, r["mdata"]["expr"]))
     else
@@ -352,9 +360,12 @@ function readheader!(io::IO)
         header = exportobject(readjson(readline(io)))
         meta = exportobject(header["meta"])
         format = exportobject(meta["format"])
-        if format["version"] != "3.1.0"
+        if format["version"] == "3.2.0"
+            return true
+        elseif format["version"] != "3.1.0"
             decline("unsupported export version")
         end
+        false
     catch err
         converted = located(err, 1)
         converted === err ? rethrow() : throw(converted)
@@ -385,7 +396,7 @@ function readexport(f::F, io::IO) where {F}
     if eof(io)
         reject("empty export")
     end
-    readheader!(io)
+    e.renovation = readheader!(io)
     reserveexpressions!(e, size, io)
     importblocks!(f, e, io, 1)
     if !(isempty(e.deferred))
@@ -393,3 +404,16 @@ function readexport(f::F, io::IO) where {F}
     end
     return e
 end
+
+function decodebytes(e, hex)
+    if !(hex isa String && iseven(sizeof(hex)))
+        reject("invalid byte array literal")
+    end
+    if !all(lowerhex, hex)
+        reject("invalid byte array digit")
+    end
+    push!(e.literals, String(hex2bytes(hex)))
+    return Node(BytesLit, length(e.literals))
+end
+
+lowerhex(c) = ('0' <= c <= '9' || 'a' <= c <= 'f')

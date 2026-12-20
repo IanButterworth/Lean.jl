@@ -135,6 +135,16 @@ end
     @test verdict(replace(exporttext(x), "\"us\":[1,0]" => "\"us\":[ 0, 1 ]")) == 1
 end
 
+@testset "packed decimal indices preserve every pair of digits" begin
+    for pair in 0:99, position in 0:3
+        value = pair * 100^position
+        digits = UInt64(div(pair, 10) + 256 * rem(pair, 10)) << (16 * (3 - position))
+        @test K.swardigits(digits) == value
+    end
+    @test K.swardigits(0x0909090909090909) == 99_999_999
+    @test K.swardigits(0x0807060504030201) == 12_345_678
+end
+
 # Records of a layout other than the canonical one that must not be accepted.
 @testset "malformed records" begin
     text = exporttext(layoutexport())
@@ -1149,7 +1159,7 @@ end
     e.declarations[box] = K.Declaration(e.paramsid, type, 0)
     e.declarations[alias] = K.Declaration(e.paramsid, type, ty, 1)
     e.declarations[ctor] = K.Declaration(e.paramsid, refalias, 0)
-    e.structures[box] = K.StructInfo(ctor, 0, 2, false, false, false)
+    e.structures[box] = K.StructInfo(ctor, 0, 2, false, false, false, true, true)
     family = K.mkconst(e, box, Int32[])
     major = K.mkvar(e, 0, family)
     @test K.issort(e, K.projtype(e, box, Int32(0), major))
@@ -1184,7 +1194,7 @@ end
     body = pi(deep, node(K.Node(K.App, family, bound(2))))
     e.declarations[box] = K.Declaration(e.paramsid, pi(prop, prop), 0)
     e.declarations[ctor] = K.Declaration(e.paramsid, pi(prop, pi(type, body)), 0)
-    e.structures[box] = K.StructInfo(ctor, 1, 2, false, false, false)
+    e.structures[box] = K.StructInfo(ctor, 1, 2, false, false, false, true, true)
     param = K.mkvar(e, 0, K.mksort(e, K.ZERO))
     ty = K.applyval(e, K.mkconst(e, box, K.NOLEVELS), param)
     field = K.projtype(e, box, Int32(1), K.mkvar(e, 1, ty))
@@ -1201,7 +1211,7 @@ end
     body = pi(dependent, node(K.Node(K.App, family, bound(2))))
     e.declarations[box] = K.Declaration(e.paramsid, pi(predicate, prop), 0)
     e.declarations[ctor] = K.Declaration(e.paramsid, pi(predicate, pi(type, body)), 0)
-    e.structures[box] = K.StructInfo(ctor, 1, 2, false, false, false)
+    e.structures[box] = K.StructInfo(ctor, 1, 2, false, false, false, true, true)
     predty = K.evaluate(e, predicate, K.EMPTY, K.IDSUB)
     ty = K.applyval(e, K.mkconst(e, box, K.NOLEVELS), K.mkvar(e, 0, predty))
     @test_throws K.Verdict K.projtype(e, box, Int32(1), K.mkvar(e, 1, ty))
@@ -1391,6 +1401,50 @@ end
     K.mksort(e, K.ZERO)
     @test head(e) != original
     @test K.constname(e, head(e)) == 7
+end
+
+@testset "short constant spines share the ordinary interner" begin
+    e = skipenv()
+    f = addnode!(e, K.ConstTerm, 7, 1)
+    prop = addnode!(e, K.SortTerm, K.ZERO)
+    arg = addnode!(e, K.Bound, 0)
+    one = addnode!(e, K.App, f, prop)
+    two = addnode!(e, K.App, one, arg)
+    head = K.evaluate(e, f, K.EMPTY, K.IDSUB)
+    p = K.mksort(e, K.ZERO)
+    x = K.mkvar(e, 0, p)
+    env = K.pushenv(e, K.EMPTY, x)
+    K.pushstack!(e, Val(:stack), p)
+    a = K.evaluate(e, one, env, K.IDSUB)
+    @test K.applyvalues(e, head, (p,)) == a
+    @test !K.isopen(e, a)
+    b = K.applyvalues(e, head, (p, x))
+    @test K.evaluate(e, two, env, K.IDSUB) == b
+    @test K.isopen(e, b)
+    @test K.applyval(e, a, x) == b
+    @test K.constspine(e, head, (x, p)) != b
+    @test K.constspine(e, head, (p, p)) != b
+    @test length(e.stack) == 1
+    @test e.stack[1] == p
+end
+
+@testset "single-argument redex checks the domain and preserves both stacks" begin
+    e = skipenv()
+    prop = addnode!(e, K.SortTerm, K.ZERO)
+    bound = addnode!(e, K.Bound, 0)
+    identity = addnode!(e, K.Lam, prop, bound)
+    good = addnode!(e, K.App, identity, bound)
+    bad = addnode!(e, K.App, identity, prop)
+    p = K.mksort(e, K.ZERO)
+    x = K.mkvar(e, 0, p)
+    env = K.pushenv(e, K.EMPTY, x)
+    K.pushstack!(e, Val(:exprstack), prop)
+    @test K.infer(e, good, env, K.IDSUB, true) == p
+    @test K.evaluate(e, good, env, K.IDSUB) == x
+    @test length(e.exprstack) == 1
+    @test e.exprstack[1] == prop
+    @test length(e.stack) == 0
+    @test_throws K.Verdict K.infer(e, bad, env, K.IDSUB, true)
 end
 
 @testset "incremental spine hashes respect prefix boundaries" begin
@@ -2346,5 +2400,20 @@ end
     for decided in (true, false), proves in (true, false)
         @test verdict(legacyitecase(:counterfeit, decided, proves)) == 1
         @test expensiveverdict(legacyitecase(:counterfeit, decided, proves), ITE_LEGACY_THEOREMS) == 1
+    end
+end
+
+# Lean 4.38.0-rc1, leanexport Feature -- Marker, for "inductive Marker : Prop where | here".
+@testset "Export format 3.2.0" begin
+    marker = read(joinpath(@__DIR__, "fixtures", "Marker.ndjson"), String)
+    @test verdict(marker) == 0
+    @test verdict(replace(marker, "\"isK\":true" => "\"isK\":false")) == 1
+    @test verdict(replace(marker, "\"hasEta\":true" => "\"hasEta\":false")) == 0
+    @test verdict(replace(marker, "\"hasProjections\":true" => "\"hasProjections\":false")) == 1
+    @test verdict(replace(marker, "\"isImpredicative\":false" => "\"isImpredicative\":true")) == 1
+    @test verdict(replace(marker, "\"hasLargeElim\":true" => "\"hasLargeElim\":false")) == 1
+    header = first(split(marker, '\n'))
+    for (hex, code) in (("", 0), ("00ff", 0), ("0", 1), ("AB", 1), ("zz", 1), ("0x00", 1))
+        @test verdict(header * "\n{\"byteArrayVal\":\"$hex\",\"ie\":0}\n") == code
     end
 end

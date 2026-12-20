@@ -53,15 +53,19 @@ function leadingdigits(word::UInt64)::Int
 end
 # The value of eight decimal digits, one per byte, most significant first.
 function swardigits(digits::UInt64)::Int
-    pairs = (digits * UInt64(10) + (digits >> 8)) & 0x00ff00ff00ff00ff
-    quads = (pairs * UInt64(100) + (pairs >> 16)) & 0x0000ffff0000ffff
-    return Int((quads & 0xffff) * UInt64(10000) + (quads >> 32))
+    # Form four pairs. Two independent products accumulate the alternating
+    # pairs at their decimal weights in the high word, without low-word carry.
+    pairs = digits * UInt64(10) + (digits >> 8)
+    mask = 0x000000ff000000ff
+    odd = (pairs & mask) * ((UInt64(1_000_000) << 32) + UInt64(100))
+    even = ((pairs >> 16) & mask) * ((UInt64(10_000) << 32) + UInt64(1))
+    return Int((odd + even) >> 32)
 end
 const DIGIT_BITS = 0x0f0f0f0f0f0f0f0f
 
 # The decimal index at offset `p` and the offset after it, which is zero when
 # no valid index below typemax(Int32) starts there (JSON allows no leading zeros).
-function index(base::Ptr{UInt8}, p::Int)::Tuple{Int, Int}
+@inline function index(base::Ptr{UInt8}, p::Int)::Tuple{Int, Int}
     w = load64(base + (p - 1))
     n = leadingdigits(w)
     if n == 0
@@ -76,7 +80,7 @@ function index(base::Ptr{UInt8}, p::Int)::Tuple{Int, Int}
     return longindex(base, p + 8, swardigits(w & DIGIT_BITS))
 end
 # Nine or ten digits: the eight digits before `p` have value `x`.
-function longindex(base::Ptr{UInt8}, p::Int, x::Int)::Tuple{Int, Int}
+@noinline function longindex(base::Ptr{UInt8}, p::Int, x::Int)::Tuple{Int, Int}
     d = Int(byteat(base, p)) - 48
     if !(0 <= d <= 9)
         return (x, p)
@@ -332,7 +336,7 @@ macro indexbefore(base, offset, token, failure)
 end
 
 # The values `A,"fn":F,"ie":` after `"arg":` and the offset after them, or zeros.
-function appfields(base::Ptr{UInt8}, p::Int)::NTuple{3, Int}
+@inline function appfields(base::Ptr{UInt8}, p::Int)::NTuple{3, Int}
     failure = (0, 0, 0)
     arg, i = @indexbefore(base, p, T_FN, failure)
     fn, i = @indexbefore(base, i, T_IE, failure)
@@ -348,9 +352,10 @@ end
         return 0
     end
     j = trydenseapp!(e, base, start, fn, arg)
-    if j != 0
-        return j
-    end
+    return j != 0 ? j : appwithid!(e, base, start, fn, arg)
+end
+# The predicted dense ID failed. Check the explicit ID, including sparse numbering.
+@noinline function appwithid!(e, base, start, fn, arg)
     id, i = index(base, start)
     if !(i != 0 && hastoken(base, i, T_END1))
         return 0
