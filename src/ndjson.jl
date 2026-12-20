@@ -51,23 +51,56 @@ function underbinder(body::ExprFacts)
     return (body.mask >> 1) | (UInt64(body.support > 64) << 63)
 end
 
-# Count applications of a prefix, saturating at two. Only shared prefixes merit a separate judgment.
+# The low two bits of packed count prefix uses. A use count below two
+# cannot carry into the support bits. Only the importer writes this array.
+@static if Sys.ARCH === :x86_64
+    const PREFIX_INC_IR = raw"""
+    call void asm sideeffect "incw $0", "=*m,*m,~{flags}"(ptr elementtype(i16) %0, ptr elementtype(i16) %0)
+    ret void
+    """
+    @inline function incrementprefix!(address::Ptr{UInt16})
+        return Base.llvmcall(PREFIX_INC_IR, Cvoid, Tuple{Ptr{UInt16}}, address)
+    end
+else
+    @inline function incrementprefix!(address::Ptr{UInt16})
+        unsafe_store!(address, unsafe_load(address) + UInt16(1))
+        return nothing
+    end
+end
+
+# Store only the packed count and support. The checked index identifies
+# an existing, unshared-by-writers element, even if both operands are equal.
 @inline function recordprefix!(e, f, n)
     if n.tag == App && usecount(n) < 2
-        @inbounds e.nodes[f] = Node(App, n.flags, n.packed + UInt16(1), n.a, n.b, n.c)
+        nodes = e.nodes
+        GC.@preserve nodes begin
+            address = Ptr{UInt16}(pointer(nodes, f) + fieldoffset(Node, 3))
+            incrementprefix!(address)
+        end
     end
     return nothing
 end
 
+# Positive codes encode one-based bound indices. An open application
+# records whether it needs the current universe substitution. All other
+# operands use the general evaluator.
+@inline function operandcode(n::Node)::Int32
+    if n.tag == Bound
+        return n.a + Int32(1)
+    elseif n.tag == App && !isclosed(n)
+        return leveldependent(n) ? Int32(-1) : Int32(-2)
+    end
+    return Int32(0)
+end
+
 function applicationnode(e::ExportEnv, fn, arg)
     operand = @inbounds e.nodes[arg]
-    # Bound operands carry a one-based index directly into the context.
-    bound = operand.tag == Bound ? operand.a + Int32(1) : Int32(0)
+    code = operandcode(operand)
     f = @inbounds e.nodes[fn]
     recordprefix!(e, fn, f)
     prefix = shortspinelength(f)
     length = min(prefix + 0x01, SPINE_LIMIT)
-    return Node(App, length << 3, fn, arg, bound)
+    return Node(App, length << 3, fn, arg, code)
 end
 
 function applicationfacts!(e::ExportEnv, fn, arg)
@@ -125,6 +158,10 @@ function leaffacts(e::ExportEnv, n)
 end
 
 function addnode!(e::ExportEnv, id, n)
+    # Reject duplicate IDs before changing the support masks or prefix counts.
+    if !compactnewnode(e, Int(nat(id)))
+        reject("duplicate export ID $id")
+    end
     if n.tag == App
         facts = applicationfacts!(e, n.a, n.b)
         appendid!(e.nodes, e.termids, id, withflags(applicationnode(e, n.a, n.b), facts))
@@ -271,14 +308,19 @@ end
 # return the number of the last line. The buffer must be readable for 64
 # bytes past `last`, which no matcher accepts as part of a record.
 function importblock!(f::F, e::ExportEnv, buf::Vector{UInt8}, last::Int, line::Int)::Int where {F}
-    GC.@preserve buf begin
-        base = pointer(buf)
-        p = 1
-        while p <= last
-            line += 1
-            q = fastrecord!(e, base, p)
-            p = q != 0 ? q : slowrecord!(f, e, buf, p, line)
+    base = pointer(buf)
+    p = 1
+    GC.@preserve buf while p <= last
+        if load64(base + p - 1) == T_APP.words[1]
+            p, n = apprun!(e, base, p, last)
+            line += n
+            if n > 0
+                continue
+            end
         end
+        line += 1
+        q = fastrecord!(e, base, p)
+        p = q != 0 ? q : slowrecord!(f, e, buf, p, line)
     end
     return line
 end

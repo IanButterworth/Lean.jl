@@ -36,6 +36,8 @@ function Env(i::Integer)
 end
 ordinal(env::Env)::Int32 = reinterpret(Int32, env)
 const EMPTY = Env(0)
+# Valid handles are positive 32-bit indices. Widen without a sign extension.
+slotindex(v::Union{Value, Env}) = reinterpret(UInt32, v)
 function Base.isempty(env::Env)
     return iszero(ordinal(env))
 end
@@ -69,14 +71,28 @@ const KSENTINEL = 0x0b
 #             closure yields the type of its body instead of its value
 # `open` records whether the value can mention a free local.
 struct Rec
-    kind::UInt8
-    open::Bool
-    pi::Bool
-    typed::Bool
+    flags::UInt32
     a::Int32
     b::Int32
     c::Int32
     d::Int32
+end
+# Store the four tags together so appending a record only needs one header store.
+function Rec(kind::UInt8, open::Bool, pi::Bool, typed::Bool, a, b, c, d)
+    flags = UInt32(kind) | (UInt32(open) << 8) | (UInt32(pi) << 9) | (UInt32(typed) << 10)
+    return Rec(flags, Int32(a), Int32(b), Int32(c), Int32(d))
+end
+@inline function Base.getproperty(r::Rec, name::Symbol)
+    if name === :kind
+        return getfield(r, :flags) % UInt8
+    elseif name === :open
+        return !iszero(getfield(r, :flags) & 0x0100)
+    elseif name === :pi
+        return !iszero(getfield(r, :flags) & 0x0200)
+    elseif name === :typed
+        return !iszero(getfield(r, :flags) & 0x0400)
+    end
+    return getfield(r, name)
 end
 function Rec(kind::UInt8, open::Bool, a::Integer, b::Integer = 0, c::Integer = 0, d::Integer = 0)
     return Rec(kind, open, false, false, a, b, c, d)
@@ -227,7 +243,7 @@ function regrow(old::Memory{T}, m::Int, used::Integer) where {T}
 end
 
 # Accessors. Callers pass handles of the kind the field belongs to.
-rec(e, v::Value)::Rec = @inbounds e.store.recs[ordinal(v)]
+rec(e, v::Value)::Rec = @inbounds e.store.recs[slotindex(v)]
 kind(e, v::Value)::UInt8 = rec(e, v).kind
 isopen(e, v::Value)::Bool = rec(e, v).open
 function isapp(e, v::Value)
@@ -307,25 +323,25 @@ function natval(e, v::Value)::Union{UInt64, BigInt}
 end
 
 # Memo columns.
-getwhnf(e, v::Value)::Value = @inbounds e.store.whnfs[ordinal(v)]
-getcore(e, v::Value)::Value = @inbounds e.store.cores[ordinal(v)]
-getunfolded(e, v::Value)::Value = @inbounds e.store.unfoldeds[ordinal(v)]
-gettype(e, v::Value)::Value = @inbounds e.store.tys[ordinal(v)]
+getwhnf(e, v::Value)::Value = @inbounds e.store.whnfs[slotindex(v)]
+getcore(e, v::Value)::Value = @inbounds e.store.cores[slotindex(v)]
+getunfolded(e, v::Value)::Value = @inbounds e.store.unfoldeds[slotindex(v)]
+gettype(e, v::Value)::Value = @inbounds e.store.tys[slotindex(v)]
 function setwhnf!(e, v::Value, r::Value)
-    return (@inbounds e.store.whnfs[ordinal(v)] = r; r)
+    return (@inbounds e.store.whnfs[slotindex(v)] = r; r)
 end
 function setcore!(e, v::Value, r::Value)
-    return (@inbounds e.store.cores[ordinal(v)] = r; r)
+    return (@inbounds e.store.cores[slotindex(v)] = r; r)
 end
 function setunfolded!(e, v::Value, r::Value)
-    return (@inbounds e.store.unfoldeds[ordinal(v)] = r; r)
+    return (@inbounds e.store.unfoldeds[slotindex(v)] = r; r)
 end
 function settype!(e, v::Value, r::Value)
-    return (@inbounds e.store.tys[ordinal(v)] = r; r)
+    return (@inbounds e.store.tys[slotindex(v)] = r; r)
 end
 
 # Environments.
-envrec(e, env::Env)::EnvRec = @inbounds e.store.envs[ordinal(env)]
+envrec(e, env::Env)::EnvRec = @inbounds e.store.envs[slotindex(env)]
 envsize(e, env::Env)::Int32 = isempty(env) ? Int32(0) : envsize(envrec(e, env))
 isopen(e, env::Env)::Bool = !isempty(env) && isopen(envrec(e, env))
 envhead(e, env::Env)::Value = envrec(e, env).head
@@ -351,6 +367,7 @@ end
 function inenv(i::Integer, n::Int32)
     return 0 <= i < n
 end
+inenv(i::Int32, n::Int32) = (i % UInt32) < (n % UInt32)
 # The value at de Bruijn index `i` (zero-based).
 @inline function envget(e, env::Env, i::Integer)::Value
     if !(inenv(i, envsize(e, env)))
@@ -360,21 +377,21 @@ end
 end
 # Read the environment chain after validating the index.
 @inline function envvalue(envs::Memory{EnvRec}, env::Env, i::Integer)::Value
-    j = ordinal(env)
+    j = slotindex(env)
     if i < 4
         node = @inbounds envs[j]
         if i == 0
             return node.head
         end
-        j = ordinal(i < 2 ? node.tail : node.skip)
+        j = slotindex(i < 2 ? node.tail : node.skip)
         node = @inbounds envs[j]
-        return i == 3 ? (@inbounds envs[ordinal(node.tail)]).head : node.head
+        return i == 3 ? (@inbounds envs[slotindex(node.tail)]).head : node.head
     end
     for _ in 1:(i >> 1)
-        j = ordinal((@inbounds envs[j]).skip)
+        j = slotindex((@inbounds envs[j]).skip)
     end
     if isodd(i)
-        j = ordinal((@inbounds envs[j]).tail)
+        j = slotindex((@inbounds envs[j]).tail)
     end
     return (@inbounds envs[j]).head
 end

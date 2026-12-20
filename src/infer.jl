@@ -9,14 +9,37 @@ function infersub(e::ExportEnv, n::Node, sub::Int32, check::Bool)::Int32
     return check ? e.paramsid : sub
 end
 
+# As in `evalopen`, a scope that agrees with the last one on every slot
+# the application reads has the same type.
+@cycleinline function inferopen(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, check::Bool)::Value
+    if isempty(env)
+        reject("free de Bruijn index")
+    end
+    key = nodeword(id, infersub(e, n, sub, check)) | (UInt64(check) << 63)
+    window = e.tables.inferagrees
+    slot = scopeslot(window, scopehash(key))
+    entry = @inbounds window.entries[slot]
+    if entry.key == key
+        last = entry.val
+        previous = Env(last >> 32)
+        if previous == env
+            return Value(last % UInt32)
+        end
+        if readsagree(e, previous, env, id, n)
+            return Value(last % UInt32)
+        end
+    end
+    return inferopenmiss(e, env, sub, key, slot)
+end
+
 @cycleinline function infer(e::ExportEnv, id::Int32, env::Env, sub::Int32, check::Bool)::Value
-    n = @inbounds e.nodes[id]
+    n = termnode(e, id)
     if n.tag == Bound
         v = envget(e, env, n.a)
-        return boundtype(e, v)
+        return @boundtype(e, v)
     end
     if n.tag == App && !isclosed(n)
-        return inferopen(e, id, n, env, sub, check)
+        return @inferopen(e, id, n, env, sub, check)
     end
     key, h = evalkey(n, id, env, infersub(e, n, sub, check))
     known = check ? getvalue(e, Val(:checked), key, h) : getvalue(e, Val(:inferred), key, h)
@@ -97,15 +120,19 @@ end
         readszero(body) && coldpi(e, p, x)
 end
 @cycleinline function spinearg(e, arg, env, sub, check, dom, body)
-    n = @inbounds e.nodes[arg]
+    n = termnode(e, arg)
     if n.tag == Bound
         v = envget(e, env, n.a)
-        if check && !(@defeq(e, boundtype(e, v), dom))
+        if check && !(@defeq(e, @boundtype(e, v), dom))
             mismatch(arg)
         end
         return readszero(body) ? v : UNUSED
     end
-    if check
+    if check && n.tag == App && !isclosed(n)
+        if !(@defeq(e, @inferopen(e, arg, n, env, sub, true), dom))
+            mismatch(arg)
+        end
+    elseif check
         checkargtype(e, n, arg, env, sub, dom)
     end
     return readszero(body) ? @evaluate(e, arg, env, sub, n) : UNUSED
@@ -125,7 +152,7 @@ function followpis(e, r, n, x, i, base, env, sub, check)
         tick!(e)
         capture = isclosed(n) ? EMPTY : pushenv(e, capture, x)
         dom = @evaluate(e, n.a, capture, r.d)
-        body = @inbounds e.nodes[n.b]
+        body = termnode(e, n.b)
         x = @spinearg(e, e.exprstack[i], env, sub, check, dom, body)
         i -= 1
         if i == base || body.tag != Pi
@@ -139,7 +166,7 @@ end
 @cycleinline function preparearg(e, t, arg, env, sub, check)
     p = @topi(e, t)
     r = rec(e, p)
-    body = @inbounds e.nodes[r.a]
+    body = termnode(e, r.a)
     x = @spinearg(e, arg, env, sub, check, Value(r.b), body)
     return p, r, body, x
 end
@@ -161,11 +188,11 @@ end
 # Stop at a shared partial application and reuse its checked type. Saturated
 # lengths stay iterative, so the additional recursion is bounded per spine.
 @inline function collectargs!(e::ExportEnv, id::Int32)
-    n = @inbounds e.nodes[id]
+    n = termnode(e, id)
     while n.tag == App
         pushstack!(e, Val(:exprstack), n.b)
         id = n.a
-        n = @inbounds e.nodes[id]
+        n = termnode(e, id)
         if sharedprefix(n)
             break
         end
@@ -173,7 +200,7 @@ end
     return id, n
 end
 # Consume a single argument without reserving a slot on the expression stack.
-function inferone(e, app, head, env, sub, check)::Value
+@cycleinline function inferone(e, app, head, env, sub, check)::Value
     if check && head.tag == Lam
         return inferredex(e, app.a, head, env, sub, app.b)
     end
@@ -181,10 +208,10 @@ function inferone(e, app, head, env, sub, check)::Value
     p, _, _, x = @preparearg(e, t, app.b, env, sub, check)
     return @instpi(e, p, x)
 end
-function inferspine(e::ExportEnv, id::Int32, app::Node, env::Env, sub::Int32, check::Bool)::Value
-    head = @inbounds e.nodes[app.a]
+@cycleinline function inferspine(e::ExportEnv, id::Int32, app::Node, env::Env, sub::Int32, check::Bool)::Value
+    head = termnode(e, app.a)
     if head.tag != App || sharedprefix(head)
-        return inferone(e, app, head, env, sub, check)
+        return @inferone(e, app, head, env, sub, check)
     end
     base = length(e.exprstack)
     id, n = collectargs!(e, id)
@@ -227,40 +254,20 @@ function infernoncompound(e::ExportEnv, n::Node, env::Env, sub::Int32, check::Bo
     end
     return inferleaf(e, n, sub, check)
 end
-@cycleinline function inferopenmiss(
-        e::ExportEnv,
-        id::Int32,
-        n::Node,
-        env::Env,
-        sub::Int32,
-        check::Bool,
-        key::UInt64,
-        h::UInt64,
-    )::Value
-    v = alphaactive(e) ? inferopenalpha(e, id, n, env, sub, check) : @infernode(e, id, n, env, sub, check)
-    scopeput!(e.tables.inferagrees, key, h, UInt64(word(env)) << 32 | word(v))
+# The high bit distinguishes checked judgments. In that case the key
+# carries the declaration's parameter list, so pass the actual substitution too.
+@noinline function inferopenmiss(e::ExportEnv, env::Env, sub::Int32, key::UInt64, slot::Int)::Value
+    id = (key >> 32) % Int32 & typemax(Int32)
+    check = !iszero(key >> 63)
+    n = termnode(e, id)
+    v = if alphaactive(e)
+        inferopenalpha(e, id, n, env, sub, check)
+    else
+        tick!(e)
+        @inferspine(e, id, n, env, sub, check)
+    end
+    @inbounds e.tables.inferagrees.entries[slot] = ScopeSlot(key, word(env) << 32 | word(v))
     return v
-end
-
-# As in `evalopen`, a scope that agrees with the last one on every slot
-# the application reads has the same type.
-function inferopen(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, check::Bool)::Value
-    if isempty(env)
-        reject("free de Bruijn index")
-    end
-    key = nodeword(id, infersub(e, n, sub, check)) | (UInt64(check) << 63)
-    h = scopehash(key)
-    last = memoget(e.tables.inferagrees, key, h)
-    if !iszero(last)
-        previous = Env(last >> 32)
-        if previous == env
-            return Value(last % UInt32)
-        end
-        if readsagree(e, previous, env, id, n)
-            return Value(last % UInt32)
-        end
-    end
-    return @inferopenmiss(e, id, n, env, sub, check, key, h)
 end
 
 # Try an exact prior judgment before repeating inference in a shifted scope.
@@ -383,7 +390,7 @@ function binderlocal(e::ExportEnv, dom::Value)::Value
     return v
 end
 function underbinder(e::ExportEnv, body::Int32, env::Env, sub::Int32, dom::Value, check::Bool)::Value
-    x = readszero(@inbounds e.nodes[body]) ? binderlocal(e, dom) : UNUSED
+    x = readszero(termnode(e, body)) ? binderlocal(e, dom) : UNUSED
     return inferboundbody(e, body, env, sub, x, check)
 end
 
@@ -407,7 +414,7 @@ function inferlambda(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, che
 end
 function inferpi(e::ExportEnv, n::Node, env::Env, sub::Int32, check::Bool)::Value
     s1 = sortof(e, n.a, env, sub, check)
-    dom = readszero(@inbounds e.nodes[n.b]) ? @evaluate(e, n.a, env, sub) : UNUSED
+    dom = readszero(termnode(e, n.b)) ? @evaluate(e, n.a, env, sub) : UNUSED
     s2 = @ensuresort(e, underbinder(e, n.b, env, sub, dom, check))
     return mksort(e, universe!(e.universes, LIMax, s1, s2))
 end
@@ -418,7 +425,7 @@ function inferlet(e::ExportEnv, n::Node, env::Env, sub::Int32, check::Bool)::Val
             reject("let value type mismatch")
         end
     end
-    value = readszero(@inbounds e.nodes[n.c]) ? @evaluate(e, n.b, env, sub) : UNUSED
+    value = readszero(termnode(e, n.c)) ? @evaluate(e, n.b, env, sub) : UNUSED
     return infer(e, n.c, pushenv(e, env, value), sub, check)
 end
 # Check the lambda under a generic local before specializing the inferred type.
@@ -426,7 +433,7 @@ function inferredex(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, arg:
     tick!(e)
     sortof(e, n.a, env, sub, true)
     dom = @evaluate(e, n.a, env, sub)
-    reads = readszero(@inbounds e.nodes[n.b])
+    reads = readszero(termnode(e, n.b))
     localvar = reads ? binderlocal(e, dom) : UNUSED
     bodytype = inferboundbody(e, n.b, env, sub, localvar, true)
     if !(@defeq(e, infer(e, arg, env, sub, true), dom))
@@ -466,7 +473,7 @@ function checklambda(e::ExportEnv, id::Int32, env::Env, sub::Int32, want::Value)
     return r
 end
 function checklambdain(e::ExportEnv, id::Int32, env::Env, sub::Int32, want::Value)::Bool
-    n = @inbounds e.nodes[id]
+    n = termnode(e, id)
     while lambdaagainstpi(e, n, want)
         tick!(e)
         sortof(e, n.a, env, sub, true)
@@ -475,13 +482,13 @@ function checklambdain(e::ExportEnv, id::Int32, env::Env, sub::Int32, want::Valu
         if !(dom == wd || @defeq(e, dom, wd))
             return false
         end
-        reads = readszero(@inbounds e.nodes[n.b])
+        reads = readszero(termnode(e, n.b))
         x = (reads || readszero(@inbounds e.nodes[binderbody(e, want)])) ? binderlocal(e, dom) : UNUSED
         e.depth += 1
         env = pushenv(e, env, reads ? x : UNUSED)
         want = @instpi(e, want, x)
         id = n.b
-        n = @inbounds e.nodes[id]
+        n = termnode(e, id)
     end
     return @defeq(e, infer(e, id, env, sub, true), want)
 end

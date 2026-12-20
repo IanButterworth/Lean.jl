@@ -209,7 +209,7 @@ end
 # Keep only the slots expression `id` reads, so closures that agree on them
 # share one environment. Unread slots below the deepest read hold UNUSED.
 function trim(e::ExportEnv, env::Env, id::Int32)::Env
-    support = nodesupport(@inbounds e.nodes[id])
+    support = nodesupport(termnode(e, id))
     if support == 0
         return EMPTY
     end
@@ -292,7 +292,7 @@ function evalkey(n::Node, id::Int32, env::Env, sub::Int32)
 end
 @cycleinline function closure(e::ExportEnv, n::Node, env::Env, sub::Int32, pi::Bool)::Value
     dom = pi ? @evaluate(e, n.a, env, sub) : delayed(e, n.a, env, sub)
-    parent = (pi && nodesupport(@inbounds e.nodes[n.b]) <= 1) ? EMPTY : env
+    parent = (pi && nodesupport(termnode(e, n.b)) <= 1) ? EMPTY : env
     return mkbinder(e, pi, false, n.b, dom, parent, sub)
 end
 
@@ -308,7 +308,7 @@ end
         return mkproj(e, n.a, n.b, @evaluate(e, n.c, env, sub))
     end
     if n.tag == LetTerm
-        value = readszero(@inbounds e.nodes[n.c]) ? @evaluate(e, n.b, env, sub) : UNUSED
+        value = readszero(termnode(e, n.c)) ? @evaluate(e, n.b, env, sub) : UNUSED
         return @evaluate(e, n.c, pushenv(e, env, value), sub)
     end
     if n.tag == Annot
@@ -334,7 +334,7 @@ end
 
 # `env` and `sub` are already normalized for this expression's support.
 @noinline function evalmiss(e::ExportEnv, id::Int32, env::Env, sub::Int32, key::Key, h::UInt64)::Value
-    n = @inbounds e.nodes[id]
+    n = termnode(e, id)
     if !(isclosed(n) || !isempty(env))
         reject("free de Bruijn index")
     end
@@ -388,20 +388,25 @@ function natliteral(e::ExportEnv, i::Int32)::Union{UInt64, BigInt}
     small = ncodeunits(str) <= 20 ? tryparse(UInt64, str) : nothing
     return e.numbers[i] = isnothing(small) ? parse(BigInt, str) : small
 end
-# Recover cached de Bruijn indices without loading a second node.
+# Consult the operand code before loading a second syntax node.
 @cycleinline function evalarg(e, n, env, sub)
-    return iszero(n.c) ? @evaluate(e, n.b, env, sub) : envget(e, env, n.c - Int32(1))
+    if n.c > 0
+        return envget(e, env, n.c - Int32(1))
+    elseif n.c < 0
+        return @evalopen(e, n.b, env, n.c == -1 ? sub : IDSUB)
+    end
+    return evaluate(e, n.b, env, sub)
 end
 # `ite α c h t f` of the validated prelude `ite` evaluates only the branch its instance selects,
 # when the instance reduces to a constructor within a small budget. NONE means evaluate normally.
 const ITE_PROBE = 128
 @noinline function evalite(e::ExportEnv, n::Node, env::Env, sub::Int32)::Value
     elsenode = n
-    thennode = @inbounds e.nodes[elsenode.a]
-    instnode = @inbounds e.nodes[thennode.a]
-    condnode = @inbounds e.nodes[instnode.a]
-    typenode = @inbounds e.nodes[condnode.a]
-    head = @inbounds e.nodes[typenode.a]
+    thennode = termnode(e, elsenode.a)
+    instnode = termnode(e, thennode.a)
+    condnode = termnode(e, instnode.a)
+    typenode = termnode(e, condnode.a)
+    head = termnode(e, typenode.a)
     if !(head.tag == ConstTerm && head.a == e.ite[1])
         return NONE
     end
@@ -488,30 +493,29 @@ end
     end
     return NONE
 end
-# Evaluate the spine without its optional shortcut, then apply its head.
-@cycleinline function evalspinerun(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, base::Int, len)::Value
+# Evaluate directly into the argument pool. A neutral application can
+# retain this span even if recursive calls have grown or replaced the pool.
+@cycleinline function evalspinerun(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, len)::Value
     k = len < SPINE_LIMIT ? Int(len) : longspinelength(e, n)
-    reserve!(e, Val(:stack), k)
-    i = e.stack.top = base + k
+    base = pushargs!(e, k)
+    i = base + k
     while i > base
-        x = @evalarg(e, n, env, sub)
-        @inbounds e.stack.items[i] = x
+        app = termnode(e, id)
+        id = app.a
+        x = @evalarg(e, app, env, sub)
+        @inbounds e.store.args[i] = x
         i -= 1
-        id = n.a
-        n = @inbounds e.nodes[id]
     end
-    result = if n.tag == ConstTerm
-        extendspine(e, evalconsthead(e, id, n, sub), nothing, nothing, base + 1, base + k)
-    else
-        apply(e, @evaluate(e, id, env, sub, n), ONSTACK, base + 1, base + k)
+    n = termnode(e, id)
+    if n.tag == ConstTerm
+        return extendspine(e, evalconsthead(e, id, n, sub), nothing, INPOOL, base + 1, base + k)
     end
-    truncate!(e.stack, base)
-    return result
+    return apply(e, @evaluate(e, id, env, sub, n), INPOOL, base + 1, base + k)
 end
 # A single operand can stay off the stack even when the head reduces to a lambda.
 @cycleinline function evalone(e, n, env, sub)
     x = @evalarg(e, n, env, sub)
-    head = @inbounds e.nodes[n.a]
+    head = termnode(e, n.a)
     if head.tag == ConstTerm
         return constspine(e, evalconsthead(e, n.a, head, sub), (x,))
     end
@@ -520,8 +524,8 @@ end
 # Keep both operands off the stack for a constant head. Other heads may
 # consume several arguments at once, so leave them to the ordinary evaluator.
 @cycleinline function evalpair(e, n, env, sub)
-    inner = @inbounds e.nodes[n.a]
-    head = @inbounds e.nodes[inner.a]
+    inner = termnode(e, n.a)
+    head = termnode(e, inner.a)
     if head.tag != ConstTerm
         return NONE
     end
@@ -531,7 +535,7 @@ end
 end
 # Evaluate the arguments outermost first, each into its source position.
 @cycleinline function evalspine(e::ExportEnv, id::Int32, env::Env, sub::Int32)::Value
-    n = @inbounds e.nodes[id]
+    n = termnode(e, id)
     len = shortspinelength(n)
     if len == 1
         return @evalone(e, n, env, sub)
@@ -546,18 +550,12 @@ end
             return r
         end
     end
-    return @evalspinerun(e, id, n, env, sub, e.stack.top, len)
+    return @evalspinerun(e, id, n, env, sub, len)
 end
 
-# Reuse the last value if the current scope agrees on every slot the application
-# reads. Remember this scope so a repeated visit can skip the agreement check.
-function evalopen(e::ExportEnv, id::Int32, env::Env, sub::Int32)::Value
-    key = nodeword(id, sub)
-    h = scopehash(key)
-    last = memoget(table(e, Val(:agrees)), key, h)
-    if evalopenagrees(e, id, env, key, h, last)
-        return Value(last % UInt32)
-    end
+# The key already carries the expression and universe substitution.
+@noinline function evalopenmiss(e::ExportEnv, env::Env, key::UInt64, slot::Int)::Value
+    id, sub = (key >> 32) % Int32, key % Int32
     if isempty(env)
         reject("free de Bruijn index")
     end
@@ -567,7 +565,7 @@ function evalopen(e::ExportEnv, id::Int32, env::Env, sub::Int32)::Value
         tick!(e)
         @evalspine(e, id, env, sub)
     end
-    scopeput!(table(e, Val(:agrees)), key, h, UInt64(word(env)) << 32 | word(v))
+    @inbounds e.tables.agrees.entries[slot] = ScopeSlot(key, word(env) << 32 | word(v))
     return v
 end
 
@@ -575,12 +573,12 @@ end
     k = 0
     while n.tag == App
         k += 1
-        n = @inbounds e.nodes[n.a]
+        n = termnode(e, n.a)
     end
     return k
 end
 function delayed(e::ExportEnv, id::Int32, env::Env, sub::Int32)::Value
-    n = @inbounds e.nodes[id]
+    n = termnode(e, id)
     if n.tag in (SortTerm, ConstTerm, Bound)
         return @evaluate(e, id, env, sub)
     end
@@ -598,7 +596,7 @@ end
 # Instantiate a closure with an argument.
 @cycleinline function enter(e::ExportEnv, b::Value, arg::Value)::Value
     r = rec(e, b)
-    n = @inbounds e.nodes[r.a]
+    n = termnode(e, r.a)
     parent = Env(r.c)
     if !r.typed && n.tag == Bound
         return instbound(e, n.a, parent, arg)
@@ -612,7 +610,7 @@ instbound(e::ExportEnv, i::Int32, env::Env, arg::Value)::Value = iszero(i) ? arg
     if r.typed
         return @enter(e, p, arg)
     end
-    n = @inbounds e.nodes[r.a]
+    n = termnode(e, r.a)
     if !readszero(n)
         v = isclosed(n) ? @evaluate(e, r.a, EMPTY, r.d) : @enter(e, p, UNUSED)
         return setcore!(e, p, v)
@@ -632,7 +630,6 @@ end
 const ONSTACK = false
 const INPOOL = true
 argsource(e::ExportEnv, pool::Bool)::Memory{Value} = pool ? e.store.args : e.stack.items
-argsource(e::ExportEnv, ::Nothing)::Memory{Value} = e.stack.items
 argat(e::ExportEnv, pool::Bool, j::Int)::Value = @inbounds argsource(e, pool)[j]
 
 @inline function apply(e::ExportEnv, f::Value, pool::Bool, lo::Int, hi::Int)::Value
@@ -691,7 +688,7 @@ end
     body = r.a
     env = Env(r.c)
     while true
-        n = @inbounds e.nodes[body]
+        n = termnode(e, body)
         if n.tag == Bound
             return instbound(e, n.a, env, argat(e, pool, i)), i + 1
         end
@@ -745,7 +742,7 @@ end
 # Mix the head before extending its hash with argument handles.
 spineseed(f::Value)::UInt32 = (ordinal(f) % UInt32) * UInt32(0x9e3779b9)
 
-# A constant syntax head is closed, unprefixed, and receives stack arguments.
+# A constant syntax head is closed and has no previously applied arguments.
 function spineprefix(f::Value, ::Nothing)
     return (f, Int32(0), 0, spineseed(f))
 end
@@ -760,7 +757,7 @@ end
         e::ExportEnv,
         f::Value,
         r::Union{Nothing, Rec},
-        pool::Union{Nothing, Bool},
+        pool::Bool,
         i::Int,
         hi::Int,
     )::Value
@@ -868,9 +865,9 @@ function poolspineargs(e::ExportEnv, r::Union{Nothing, Rec}, i::Int, hi::Int)
 end
 
 # Reserve storage for the complete argument list and report its bounds and openness.
-function storespineargs!(e::ExportEnv, r::Union{Nothing, Rec}, k::Int, pool, i::Int, hi::Int)
+@inline function storespineargs!(e::ExportEnv, r::Union{Nothing, Rec}, k::Int, pool, i::Int, hi::Int)
     k = isnothing(r) ? 0 : k
-    if pool === true && k == 0
+    if pool && k == 0
         return poolspineargs(e, r, i, hi)
     end
     n = k + hi - i + 1
@@ -894,7 +891,7 @@ end
         head::Value,
         r::Union{Nothing, Rec},
         k::Int,
-        pool::Union{Nothing, Bool},
+        pool::Bool,
         i::Int,
         hi::Int,
     )::Value

@@ -33,4 +33,8 @@ if ccall(:jl_generating_output, Cint, ()) == 1
     precompile(apply, (ExportEnv, Value, Tuple{Value, Value}))
     precompile(addname!, (ExportEnv, Int, Int, String))
     precompile(whnfloop, (ExportEnv, Value, Val{true}))
+    precompile(digest, (Tuple{String, Tuple{String, String, String}},))
+    for n in (2, 4)
+        precompile(append!, (Vector{BranchFact}, NTuple{n, BranchFact}))
+    end
 end
