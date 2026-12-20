@@ -37,7 +37,9 @@ check_lean candidate "$root"
 measure hyperlean "$HYPERLEAN_SHA" "$RUNNER_TEMP/hyperlean/target/release/hyperlean" -j 1
 check_lean base "$RUNNER_TEMP/base"
 measure nano-lean "$NANO_SHA" "$RUNNER_TEMP/nano/target/release/nl-fast" -j 1 --import-threads 1 --no-cache
-# Repeat the closest comparison in reverse order with fresh processes.
+# Reverse the order with fresh processes so the base and candidate have
+# equal sample counts on the same CPU, including when the difference is small.
+check_lean base-repeat "$RUNNER_TEMP/base"
 measure hyperlean-repeat "$HYPERLEAN_SHA" "$RUNNER_TEMP/hyperlean/target/release/hyperlean" -j 1
 check_lean candidate-repeat "$root"
 echo "$EXPORT_SHA  Mathlib.ndjson" | sha256sum -c -

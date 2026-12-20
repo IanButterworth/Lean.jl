@@ -30,6 +30,7 @@ end
 include("cycleinline.jl")
 include("levels.jl")
 include("reserve.jl")
+include("intrinsics.jl")
 include("values.jl")
 include("tables.jl")
 include("names.jl")

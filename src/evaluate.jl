@@ -388,18 +388,16 @@ function natliteral(e::ExportEnv, i::Int32)::Union{UInt64, BigInt}
     small = ncodeunits(str) <= 20 ? tryparse(UInt64, str) : nothing
     return e.numbers[i] = isnothing(small) ? parse(BigInt, str) : small
 end
-# Consult the operand code before loading a second syntax node.
+# The importer has classified the operand and copied its two scope bits.
+# A cache hit needs only the parent node, even for level-dependent terms.
 @cycleinline function evalarg(e, n, env, sub)
     if n.c > 0
         return envget(e, env, n.c - Int32(1))
-    elseif n.c < 0
+    elseif n.c >= -2
         return @evalopen(e, n.b, env, n.c == -1 ? sub : IDSUB)
     end
-    # A zero operand code rules out both a bound variable and an open
-    # application. Only the environment and universe arguments need trimming.
-    arg = termnode(e, n.b)
-    s = leveldependent(arg) ? sub : IDSUB
-    return @evalcached(e, n.b, isclosed(arg) ? EMPTY : env, s)
+    s = iszero(n.c & LEVELDEP) ? IDSUB : sub
+    return @evalcached(e, n.b, iszero(n.c & CLOSED) ? env : EMPTY, s)
 end
 # `ite α c h t f` of the validated prelude `ite` evaluates only the branch its instance selects,
 # when the instance reduces to a constructor within a small budget. NONE means evaluate normally.
@@ -706,35 +704,24 @@ end
     return
 end
 
-# Hash consecutive 32-bit argument handles. The word and doubleword CRC
-# operations compose identically, including when a prefix ends on an odd slot.
-@static if Sys.ARCH === :x86_64
-    crcarg(h::UInt32, x::UInt32)::UInt32 = ccall("llvm.x86.sse42.crc32.32.32", llvmcall, UInt32, (UInt32, UInt32), h, x)
-elseif Sys.ARCH === :aarch64
-    crcarg(h::UInt32, x::UInt32)::UInt32 = ccall("llvm.aarch64.crc32cw", llvmcall, UInt32, (UInt32, UInt32), h, x)
+# Pack consecutive handles in argument order. Each caller has validated both indices.
+@inline function argpair(src, i)
+    return @inbounds word(src[i]) | (word(src[i + 1]) << 32)
 end
-@static if Sys.ARCH in (:aarch64, :x86_64)
-    @inline function spinehash(h::UInt32, src, i::Int, hi::Int)::UInt32
-        while i < hi
-            pair = word(@inbounds src[i]) | (word(@inbounds src[i + 1]) << 32)
-            h = crcstep(h, pair)
-            i += 2
-        end
-        return i == hi ? crcarg(h, word(@inbounds src[i]) % UInt32) : h
+
+# A pair contributes the same bytes as two single updates, even at an odd prefix boundary.
+@inline function spinehash(h::UInt32, src, i::Int, hi::Int)::UInt32
+    while i < hi
+        h = crcstep(h, argpair(src, i))
+        i += 2
     end
-else
-    function spinehash(h::UInt32, src, i::Int, hi::Int)::UInt32
-        for j in i:hi
-            h = crcstep(h, word(@inbounds src[j]))
-        end
-        return h
-    end
+    return i == hi ? crcstep(h, slotindex(@inbounds src[i])) : h
 end
 
 # Intern a short constant application directly, keeping its arguments in registers on hits.
 @inline function constspine(e::ExportEnv, f::Value, xs::NTuple{N, Value})::Value where {N}
     h = spinehash(spineseed(f), xs, 1, N)
-    v, slot = findspine(e, h, f, Int32(0), 0, xs, 1:N)
+    v, slot = findspine(e, h, f, Int32(0), 0, xs, 1, N)
     if !(isnone(v))
         return v
     end
@@ -768,12 +755,12 @@ end
     head, offset, k, seed = spineprefix(f, r)
     src = argsource(e, pool)
     h = spinehash(seed, src, i, hi)
-    v, slot = findspine(e, h, head, offset, k, src, i:hi)
+    v, slot = findspine(e, h, head, offset, k, src, i, hi - i + 1)
     return isnone(v) ? newspine!(e, slot, h, head, r, k, pool, i, hi) : v
 end
 
 # Return the matching value or the vacant slot for this hash and argument span.
-@inline function findspine(e::ExportEnv, h::UInt32, head, offset, k, src, span::UnitRange{Int})
+@inline function findspine(e::ExportEnv, h::UInt32, head, offset, k, src, i::Int, count::Int)
     slots = e.tables.spines.slots
     mask = e.tables.spines.mask
     slot = (h & mask) % Int + 1
@@ -783,7 +770,7 @@ end
             return NONE, slot
         end
         v = Value(s >> 32)
-        if s % UInt32 == h && samespine(e, v, head, offset, k, src, first(span), last(span))
+        if s % UInt32 == h && samespine(e, v, head, offset, k, src, i, count)
             return v, slot
         end
         slot = (slot & mask) + 1
@@ -799,48 +786,25 @@ end
         k::Int,
         src,
         i::Int,
-        hi::Int,
+        count::Int,
     )::Bool
     r = rec(e, v)
-    if !(r.a == ordinal(head) && r.c == k + hi - i + 1)
+    if !(r.a == ordinal(head) && r.c == k + count)
         return false
     end
     args = e.store.args
-    return sameargs(args, r.b + 1, args, base + 1, k) && sameargs(args, r.b + k + 1, src, i, hi - i + 1)
+    return sameargs(args, r.b + 1, args, base + 1, k) && sameargs(args, r.b + k + 1, src, i, count)
 end
-# Small constant applications supply the complete argument tuple for comparison.
-@inline function sameargs(a, ai::Int, b::NTuple{N, Value}, bi::Int, n::Int)::Bool where {N}
-    for j in 0:(n - 1)
-        if @inbounds a[ai + j] != b[bi + j]
-            return false
-        end
-    end
-    return true
-end
-# Compare pairs as raw bits; the 64-bit loads require only Value's 4-byte alignment.
-const ARG_PAIR_EQUAL_IR = """
-%a = load i64, ptr %0, align 4
-%b = load i64, ptr %1, align 4
-%eq = icmp eq i64 %a, %b
-%result = zext i1 %eq to i8
-ret i8 %result
-"""
-# Whether `n` values from `a` at `ai` equal those from `b` at `bi`.
-@inline function sameargs(a, ai::Int, b::Memory{Value}, bi::Int, n::Int)::Bool
+# Compare complete pairs first, then the unpaired handle, if any.
+@inline function sameargs(a, ai::Int, b, bi::Int, n::Int)::Bool
     j = 0
-    GC.@preserve a b while j + 1 < n
-        pa = pointer(a, ai + j)
-        pb = pointer(b, bi + j)
-        equal = Base.llvmcall(ARG_PAIR_EQUAL_IR, Bool, Tuple{Ptr{Value}, Ptr{Value}}, pa, pb)
-        if !(equal)
+    while j + 1 < n
+        if argpair(a, ai + j) != argpair(b, bi + j)
             return false
         end
         j += 2
     end
-    if j < n && (@inbounds a[ai + j] != b[bi + j])
-        return false
-    end
-    return true
+    return j == n || (@inbounds a[ai + j] == b[bi + j])
 end
 # Copy `n` values from `src` at `i` into `args` at `to`, returning whether any is open.
 function copyargs!(e::ExportEnv, args, to::Int, src, i::Int, n::Int, open::Bool)::Bool

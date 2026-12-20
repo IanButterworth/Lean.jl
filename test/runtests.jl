@@ -1447,6 +1447,35 @@ end
     @test_throws K.Verdict K.infer(e, bad, env, K.IDSUB, true)
 end
 
+@testset "CRC updates agree across word widths" begin
+    for seed in (0x00000000, 0x12345678, 0xffffffff)
+        for pair in (0x0000000000000000, 0x0123456789abcdef, 0xffffffffffffffff)
+            lo, hi = pair % UInt32, (pair >> 32) % UInt32
+            @test K.crcstep(seed, lo) == K.portablecrc(seed, lo)
+            @test K.crcstep(seed, pair) == K.portablecrc(seed, pair)
+            @test K.crcstep(seed, pair) == K.crcstep(K.crcstep(seed, lo), hi)
+        end
+    end
+end
+
+@testset "argument equality at pair and tail boundaries" begin
+    args = Memory{K.Value}(undef, 12)
+    for i in 1:6
+        args[i] = args[6 + i] = K.Value(i)
+    end
+    for n in 0:5, start in 1:2
+        @test K.sameargs(args, start, args, start + 6, n)
+        @test K.sameargs(args, start, Tuple(args), start + 6, n)
+        for pos in (start + 6):(start + 5 + n)
+            saved = args[pos]
+            args[pos] = K.Value(0x80000000)
+            @test !K.sameargs(args, start, args, start + 6, n)
+            @test !K.sameargs(args, start, Tuple(args), start + 6, n)
+            args[pos] = saved
+        end
+    end
+end
+
 @testset "incremental spine hashes respect prefix boundaries" begin
     args = Memory{K.Value}(undef, 33)
     for i in eachindex(args)

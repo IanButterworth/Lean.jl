@@ -51,46 +51,26 @@ function underbinder(body::ExprFacts)
     return (body.mask >> 1) | (UInt64(body.support > 64) << 63)
 end
 
-# The low two bits of packed count prefix uses. A use count below two
+# The low two bits of n.packed count prefix uses. Incrementing 0 or 1
 # cannot carry into the support bits. Only the importer writes this array.
-@static if Sys.ARCH === :x86_64
-    const PREFIX_INC_IR = raw"""
-    call void asm sideeffect "incw $0", "=*m,*m,~{flags}"(ptr elementtype(i16) %0, ptr elementtype(i16) %0)
-    ret void
-    """
-    @inline function incrementprefix!(address::Ptr{UInt16})
-        return Base.llvmcall(PREFIX_INC_IR, Cvoid, Tuple{Ptr{UInt16}}, address)
-    end
-else
-    @inline function incrementprefix!(address::Ptr{UInt16})
-        unsafe_store!(address, unsafe_load(address) + UInt16(1))
-        return nothing
-    end
-end
-
-# Store only the packed count and support. The checked index identifies
-# an existing, unshared-by-writers element, even if both operands are equal.
 @inline function recordprefix!(e, f, n)
     if n.tag == App && usecount(n) < 2
-        nodes = e.nodes
-        GC.@preserve nodes begin
-            address = Ptr{UInt16}(pointer(nodes, f) + fieldoffset(Node, 3))
-            incrementprefix!(address)
-        end
+        @inbounds e.nodes[f] = Node(n.tag, n.flags, n.packed + UInt16(1), n.a, n.b, n.c)
     end
     return nothing
 end
 
-# Positive codes encode one-based bound indices. An open application
-# records whether it needs the current universe substitution. All other
-# operands use the general evaluator.
+# Positive codes are one-based bound indices. Open applications use -1
+# or -2 for the two substitution modes. For every other operand, keep
+# CLOSED and LEVELDEP in their original bit positions in the range -8:-5.
+const CACHED_OPERAND = Int32(-8)
 @inline function operandcode(n::Node)::Int32
     if n.tag == Bound
         return n.a + Int32(1)
     elseif n.tag == App && !isclosed(n)
         return leveldependent(n) ? Int32(-1) : Int32(-2)
     end
-    return Int32(0)
+    return CACHED_OPERAND | Int32(n.flags & (CLOSED | LEVELDEP))
 end
 
 function applicationnode(e::ExportEnv, fn, arg)

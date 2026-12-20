@@ -27,8 +27,9 @@ function Token(text::String)
     return Token(ntuple(word, 4), ntuple(mask, 4), n)
 end
 
+# Token words and packed decimal groups put the first input byte in the low bits.
 function load64(q::Ptr{UInt8})
-    return unsafe_load(Ptr{UInt64}(q))
+    return ltoh(unsafe_load(Ptr{UInt64}(q)))
 end
 function byteat(base::Ptr{UInt8}, p::Int)
     return unsafe_load(base + (p - 1))
@@ -61,52 +62,7 @@ function scalardigits(digits::UInt64)::Int
     even = ((pairs >> 16) & mask) * ((UInt64(10_000) << 32) + UInt64(1))
     return Int((odd + even) >> 32)
 end
-# Two packed dot products combine adjacent decimal digits into pairs, then
-# into groups of four. The input already has leading zeroes and no ASCII bits.
-@static if Sys.ARCH === :x86_64 && isdefined(Base, Symbol("@cpu_supports"))
-    @inline function decimalgroups(x::UInt64, y::UInt64)
-        bytes = reinterpret(NTuple{16, VecElement{UInt8}}, (x, y))
-        tens = ntuple(i -> VecElement(Int8(isodd(i) ? 10 : 1)), Val(16))
-        pairs = ccall(
-            "llvm.x86.ssse3.pmadd.ub.sw.128", llvmcall, NTuple{8, VecElement{Int16}},
-            (NTuple{16, VecElement{UInt8}}, NTuple{16, VecElement{Int8}}), bytes, tens,
-        )
-        hundreds = ntuple(i -> VecElement(Int16(isodd(i) ? 100 : 1)), Val(8))
-        return ccall(
-            "llvm.x86.sse2.pmadd.wd", llvmcall, NTuple{4, VecElement{Int32}},
-            (NTuple{8, VecElement{Int16}}, NTuple{8, VecElement{Int16}}), pairs, hundreds,
-        )
-    end
-    @inline function swardigits(digits::UInt64)::Int
-        if !(Base.@cpu_supports x86_64 ssse3)
-            return scalardigits(digits)
-        end
-        groups = decimalgroups(digits, UInt64(0))
-        return 10000 * groups[1].value + groups[2].value
-    end
-
-    # The four groups fit in signed 16 bits (0..9999). One final
-    # multiply-add per lane gives two independent eight-digit indices.
-    @inline function decimalpair(x::UInt64, y::UInt64)
-        if !(Base.@cpu_supports x86_64 ssse3)
-            return scalardigits(x), scalardigits(y)
-        end
-        groups = decimalgroups(x, y)
-        packed = ccall(
-            "llvm.x86.sse2.packssdw.128", llvmcall, NTuple{8, VecElement{Int16}},
-            (NTuple{4, VecElement{Int32}}, NTuple{4, VecElement{Int32}}), groups, groups,
-        )
-        weights = ntuple(i -> VecElement(Int16(isodd(i) ? 10000 : 1)), Val(8))
-        ids = ccall(
-            "llvm.x86.sse2.pmadd.wd", llvmcall, NTuple{4, VecElement{Int32}},
-            (NTuple{8, VecElement{Int16}}, NTuple{8, VecElement{Int16}}), packed, weights,
-        )
-        return Int(ids[1].value), Int(ids[2].value)
-    end
-else
-    swardigits(digits::UInt64) = scalardigits(digits)
-    decimalpair(x, y) = (scalardigits(x), scalardigits(y))
-end
+@inline swardigits(digits::UInt64) = first(decimalpair(digits, UInt64(0)))
 const DIGIT_BITS = 0x0f0f0f0f0f0f0f0f
 
 # The decimal index at offset `p` and the offset after it, which is zero when
@@ -248,7 +204,7 @@ end
         expected = (digits >> 8) | 0x7d00000000000000
         return (load64(q) == expected && unsafe_load(q + 8) == 0x0a) ? p + 9 : 0
     end
-    return (load64(q) == digits && unsafe_load(Ptr{UInt16}(q + 8)) == 0x0a7d) ? p + 10 : 0
+    return (load64(q) == digits && ltoh(unsafe_load(Ptr{UInt16}(q + 8))) == 0x0a7d) ? p + 10 : 0
 end
 
 # Positions are valid references to existing, densely numbered objects.
@@ -376,35 +332,18 @@ end
     return true
 end
 
-# A block always has at least 64 readable bytes of padding. In this run a
-# pair of dense references plus both separators occupies at most 29 bytes.
-@static if Sys.ARCH === :x86_64 && isdefined(Base, Symbol("@cpu_supports"))
-    const NONDIGIT_IR = raw"""
-    %bytes = load <32 x i8>, ptr %0, align 1
-    %shifted = add <32 x i8> %bytes, %1
-    %flags = icmp sgt <32 x i8> %shifted, %2
-    %mask = bitcast <32 x i1> %flags to i32
-    ret i32 %mask
-    """
-    # Adding 80 sends ASCII 0..9 to the signed byte interval -128..-119.
-    @inline function nondigits32(ptr::Ptr{UInt8})
-        bias = ntuple(_ -> VecElement(Int8(80)), Val(32))
-        last = ntuple(_ -> VecElement(Int8(-119)), Val(32))
-        return Base.llvmcall(NONDIGIT_IR, UInt32, Tuple{Ptr{UInt8}, typeof(bias), typeof(last)}, ptr, bias, last)
-    end
-    @inline function densefields(base, p)
-        if Base.@cpu_supports x86_64 avx2
-            return maskedfields(base, p, nondigits32(base + (p - 1)))
-        end
-        return appfields(base, p)
-    end
-else
-    densefields(base, p) = appfields(base, p)
+# Block padding makes this unaligned 32-byte load valid. Bit i marks a
+# non-digit at offset i. Unsigned subtraction wraps for bytes below '0'.
+@inline function nondigits32(ptr::Ptr{UInt8})
+    bytes = unsafe_load(Ptr{NTuple{32, VecElement{UInt8}}}(ptr))
+    bits = ntuple(i -> UInt32(bytes[i].value - 0x30 > 0x09) << (i - 1), Val(32))
+    return reduce(|, bits)
 end
 
 # The first non-digit of each field locates its separator. Match all
 # separator bytes and reject leading zeroes before assembling a number.
-@inline function maskedfields(base, p, mask)
+@inline function densefields(base, p)
+    mask = nondigits32(base + (p - 1))
     na = trailing_zeros(mask)
     if !(1 <= na <= 8 && shorttoken(base, p + na, T_FN))
         return 0, 0, 0
