@@ -308,6 +308,9 @@ function naturals(e::ExportEnv)::Value
         if id in e.unsafenames
             undeclared(e, id)
         end
+        if haskey(e.declarations, id)
+            reject("natural literal requires the canonical Nat inductive")
+        end
         decline("natural literal without validated Nat")
     end
     return mkconst(e, first(e.nat), Int32(1))
