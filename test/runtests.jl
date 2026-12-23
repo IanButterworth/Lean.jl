@@ -2465,3 +2465,14 @@ end
 end
 include("generations.jl")
 include("literal_prelude.jl")
+
+@testset "conversion must not bind a captured local" begin
+    e = skipenv()
+    dom = K.mksort(e, K.ZERO)
+    captured = K.pushenv(e, K.EMPTY, K.binderlocal(e, dom))
+    K.addnode!(e, 0, K.Node(K.Bound, 0))
+    K.addnode!(e, 1, K.Node(K.Bound, 1))
+    lhs = K.mkbinder(e, true, false, Int32(1), dom, K.EMPTY, K.IDSUB)
+    rhs = K.mkbinder(e, true, false, Int32(2), dom, captured, K.IDSUB)
+    @test !K.defeq(e, lhs, rhs)
+end
