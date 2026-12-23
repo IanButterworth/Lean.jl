@@ -98,3 +98,28 @@ The outstanding performance target is to check the complete Mathlib export on Ju
 - **Definitional equality / conversion:** Kernel equality after applicable computation and unfolding, used in type checking.
 - **Scratch:** Short-lived storage isolated for checking inductive or quotient groups.
 - **Arena:** Lean Kernel Arena, a collection of checker cases and evaluation infrastructure.
+
+## Comparing type closures
+
+The type-pair shortcut in [type_pairs.jl](src/type_pairs.jl) runs at two sites.
+When consuming successive Pi domains, it can check an open application against
+the domain while its final substitution is still pending. It checks the
+function and argument first. For two untyped binder closures, conversion can
+also compare the bodies under one symbolic binder after comparing the domains.
+Here “untyped” means the closure computes a value by evaluation. A closure
+whose body requires type inference takes the existing conversion path.
+
+The first encounter walks both syntax trees. A repeat specializes that walk
+to a conjunction of comparisons between captured slots. At depth d, indices
+below d must coincide. Larger indices refer to captures after subtracting d.
+A pending argument occupies capture zero. Every execution checks the current
+substitutions and actual captures. The cache stores no semantic handles or
+equality verdicts. The key contains both node IDs and the initial binder depth.
+Direct-mapped collisions replace the entry after a full key check.
+
+The walk has a 64-node budget and each of 8192 entries holds at most eight
+slot comparisons. Only a successful structural comparison establishes equality.
+Mismatched handles, missing slots, unsupported syntax and resource bounds
+leave the decision to the existing checker. This is a conservative adaptation
+of the [bee-lean pair algorithm](https://github.com/ma4ypic4y/bee-lean/blob/f7d797550b83c3402fed4245b8bcfaade617c187/src/pair.rs).
+Proof irrelevance, unfolding and nontrivial universe conversion remain in NbE.

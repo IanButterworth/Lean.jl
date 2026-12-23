@@ -323,6 +323,9 @@ function samebinderbodies(e::ExportEnv, rt::Rec, rs::Rec)::Bool
     if rt.a == rs.a && rt.typed == rs.typed && rt.d == rs.d && rt.c == rs.c
         return true
     end
+    if !rt.typed && !rs.typed && typepair(e, rt.a, PairScope(Env(rt.c), rt.d), rs.a, PairScope(Env(rs.c), rs.d), true)
+        return true
+    end
     return alignedbinderbodies(e, rt, rs)
 end
 # Conversion may open a closure containing a local interned at the current depth.

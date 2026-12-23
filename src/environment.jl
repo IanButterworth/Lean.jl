@@ -508,6 +508,7 @@ Base.@kwdef mutable struct ExportEnv
     # Supports of the rare expressions whose support saturates `Node.packed`.
     const widesupports::Dict{Int32, Int32} = Dict{Int32, Int32}()
     const nodes::Vector{Node} = Node[]
+    const typepairs::TypePairs = TypePairs()
     const alphacache::AlphaCache = AlphaCache()
     # Syntax-only dependency windows; independent of semantic store epochs.
     const dependencywindows::Dict{Tuple{Int32, Int}, UInt64} = Dict{Tuple{Int32, Int}, UInt64}()

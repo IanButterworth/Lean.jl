@@ -2474,3 +2474,4 @@ end
     rhs = K.mkbinder(e, true, false, Int32(2), dom, captured, K.IDSUB)
     @test !K.defeq(e, lhs, rhs)
 end
+include("type_pairs.jl")

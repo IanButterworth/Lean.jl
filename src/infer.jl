@@ -151,9 +151,8 @@ function followpis(e, r, n, x, i, base, env, sub, check)
     while true
         tick!(e)
         capture = isclosed(n) ? EMPTY : pushenv(e, capture, x)
-        dom = @evaluate(e, n.a, capture, r.d)
         body = termnode(e, n.b)
-        x = @spinearg(e, e.exprstack[i], env, sub, check, dom, body)
+        x = pairedarg(e, e.exprstack[i], env, sub, check, n.a, capture, r.d, body)
         i -= 1
         if i == base || body.tag != Pi
             return @finishpi(e, n.b, capture, r.d, x, body), i
