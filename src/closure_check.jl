@@ -29,26 +29,9 @@ function declaredtype(e, n, sub, check)
     return TypeClosure(d.ty, EMPTY, substitution(e, d.paramsid, instantiate(e, n.b, sub)))
 end
 
-function closuretype(e, id, env, sub, check)::TypeClosure
-    n = termnode(e, id)
-    if n.tag == Bound
-        return TypeClosure(boundtype(e, envget(e, env, n.a)))
-    elseif n.tag == App && alphaactive(e)
-        # Reuse the existing alpha-equivalent judgment cache for expensive
-        # scopes. On a miss inferspine calls synthesize on the same node.
-        return TypeClosure(infer(e, id, env, sub, check))
-    elseif n.tag == App || n.tag == ConstTerm
-        if check && !e.nomemo && sub == IDSUB
-            return checkedclosure(e, id, n, env)
-        end
-        return synthesize(e, id, n, env, sub, check)
-    end
-    return TypeClosure(infer(e, id, env, sub, check))
-end
-
 # Checked entries are scoped to the current semantic store. They never
 # consult inferred-only results, and validation precedes publication.
-@inline function checkedclosure(e, id, n, env)::TypeClosure
+@cycleinline function checkedclosure(e, id, n, env)::TypeClosure
     env = isclosed(n) ? EMPTY : env
     key = nodeword(id, leveldependent(n) ? e.paramsid : IDSUB)
     table = e.tables.judgments
@@ -62,48 +45,40 @@ end
     return t
 end
 
-function synthesize(e, id, n, env, sub, check)::TypeClosure
-    tick!(e)
-    if n.tag == ConstTerm
-        return declaredtype(e, n, sub, check)
-    end
-    base = length(e.exprstack)
-    head, _ = collectargs!(e, id)
-    t = closuretype(e, head, env, sub, check)
-    for i in length(e.exprstack):-1:(base + 1)
-        t = applytype(e, t, e.exprstack[i], env, sub, check)
-    end
-    truncate!(e.exprstack, base)
-    return t
-end
-
-# The same argument rule applies whether a Pi was visible in the file or
-# was exposed by reduction. The latter may have a computed domain.
-@inline function applytype(e, t::TypeClosure, arg, env, sub, check)::TypeClosure
-    if !iszero(t.id)
-        n = termnode(e, t.id)
-        if n.tag == Pi
-            tick!(e)
-            dom = syntaxtype(e, n.a, t.env, t.sub)
-            return applybody(e, dom, n.b, t.env, t.sub, arg, env, sub, check)
+@cycleinline function closuretype(e, id, env, sub, check)::TypeClosure
+    n = termnode(e, id)
+    if n.tag == Bound
+        return TypeClosure(@boundtype(e, envget(e, env, n.a)))
+    elseif n.tag == App && alphaactive(e)
+        # Reuse the existing alpha-equivalent judgment cache for expensive
+        # scopes. On a miss inferspine calls synthesize on the same node.
+        return TypeClosure(infer(e, id, env, sub, check))
+    elseif n.tag == App || n.tag == ConstTerm
+        if check && !e.nomemo && sub == IDSUB
+            return @checkedclosure(e, id, n, env)
         end
+        return synthesize(e, id, n, env, sub, check)
     end
-    return applycomputed(e, t, arg, env, sub, check)
+    return TypeClosure(infer(e, id, env, sub, check))
 end
 
-@noinline function applycomputed(e, t, arg, env, sub, check)
-    p = topi(e, materialize(e, t))
-    r = rec(e, p)
-    dom = TypeClosure(Value(r.b))
-    if r.typed
-        x = checkedargument(e, dom, r.a, arg, env, sub, check)
-        return TypeClosure(instpi(e, p, x))
+@cycleinline function checkedargument(e, dom, body, arg, env, sub, check)
+    node = termnode(e, arg)
+    if node.tag == Bound
+        x = envget(e, env, node.a)
+        if check && !(@defeq(e, @boundtype(e, x), materialize(e, dom)))
+            mismatch(arg)
+        end
+        return readszero(termnode(e, body)) ? x : UNUSED
     end
-    return applybody(e, dom, r.a, Env(r.c), r.d, arg, env, sub, check)
+    if check && !checksagainst(e, arg, env, sub, dom)
+        mismatch(arg)
+    end
+    return readszero(termnode(e, body)) ? @evaluate(e, arg, env, sub, node) : UNUSED
 end
 
-@inline function applybody(e, dom, body, capture, levels, arg, env, sub, check)
-    x = checkedargument(e, dom, body, arg, env, sub, check)
+@cycleinline function applybody(e, dom, body, capture, levels, arg, env, sub, check)
+    x = @checkedargument(e, dom, body, arg, env, sub, check)
     n = termnode(e, body)
     if n.tag == Bound
         return TypeClosure(instbound(e, n.a, capture, x))
@@ -117,19 +92,44 @@ end
     return TypeClosure(body, capture, levels, x)
 end
 
-function checkedargument(e, dom, body, arg, env, sub, check)
-    node = termnode(e, arg)
-    if node.tag == Bound
-        x = envget(e, env, node.a)
-        if check && !defeq(e, boundtype(e, x), materialize(e, dom))
-            mismatch(arg)
+@noinline function applycomputed(e, t, arg, env, sub, check)
+    p = topi(e, materialize(e, t))
+    r = rec(e, p)
+    dom = TypeClosure(Value(r.b))
+    if r.typed
+        x = @checkedargument(e, dom, r.a, arg, env, sub, check)
+        return TypeClosure(instpi(e, p, x))
+    end
+    return @applybody(e, dom, r.a, Env(r.c), r.d, arg, env, sub, check)
+end
+
+# The same argument rule applies whether a Pi was visible in the file or
+# was exposed by reduction. The latter may have a computed domain.
+@cycleinline function applytype(e, t::TypeClosure, arg, env, sub, check)::TypeClosure
+    if !iszero(t.id)
+        n = termnode(e, t.id)
+        if n.tag == Pi
+            tick!(e)
+            dom = syntaxtype(e, n.a, t.env, t.sub)
+            return @applybody(e, dom, n.b, t.env, t.sub, arg, env, sub, check)
         end
-        return readszero(termnode(e, body)) ? x : UNUSED
     end
-    if check && !checksagainst(e, arg, env, sub, dom)
-        mismatch(arg)
+    return applycomputed(e, t, arg, env, sub, check)
+end
+
+function synthesize(e, id, n, env, sub, check)::TypeClosure
+    tick!(e)
+    if n.tag == ConstTerm
+        return declaredtype(e, n, sub, check)
     end
-    return readszero(termnode(e, body)) ? @evaluate(e, arg, env, sub, node) : UNUSED
+    base = length(e.exprstack)
+    head, _ = collectargs!(e, id)
+    t = @closuretype(e, head, env, sub, check)
+    for i in length(e.exprstack):-1:(base + 1)
+        t = @applytype(e, t, e.exprstack[i], env, sub, check)
+    end
+    truncate!(e.exprstack, base)
+    return t
 end
 
 function checksagainst(e, id, env, sub, want::TypeClosure)::Bool
@@ -137,7 +137,7 @@ function checksagainst(e, id, env, sub, want::TypeClosure)::Bool
     if termnode(e, id).tag == Lam && !alphaactive(e)
         return checklambda(e, id, env, sub, want)
     end
-    return convertclosures(e, closuretype(e, id, env, sub, true), want)
+    return convertclosures(e, @closuretype(e, id, env, sub, true), want)
 end
 
 function convertclosures(e, a::TypeClosure, b::TypeClosure)::Bool
