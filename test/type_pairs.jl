@@ -27,10 +27,15 @@ end
     param = K.universe!(e.universes, K.LParam, Int32(2))
     t = node(K.Node(K.SortTerm, param))
     a = K.PairScope(K.EMPTY, K.IDSUB)
-    b = K.PairScope(K.EMPTY, Int32(2))
+    K.enterparams!(e, Int32[2])
+    levels = K.levelsid(e, Int32[K.ZERO])
+    b = K.PairScope(K.EMPTY, K.substitution(e, e.paramsid, levels))
+    zero = node(K.Node(K.SortTerm, K.ZERO))
     for _ in 1:3
         @test K.typepair(e, t, a, t, a, false)
         @test !K.typepair(e, t, a, t, b, false)
+        @test K.typepair(e, t, b, zero, a, false)
+        @test !K.typepair(e, t, a, zero, a, false)
     end
     deep = t
     for _ in 1:12
@@ -39,4 +44,35 @@ end
     for _ in 1:3
         @test !K.typepair(e, deep, a, deep, a, false)
     end
+end
+
+@testset "dependent applications keep a pending slot until conversion" begin
+    e = skipenv()
+    prop = addnode!(e, K.SortTerm, K.ZERO)
+    var = addnode!(e, K.Bound, 0)
+    c, f = Int32(2), Int32(3)
+    family = addnode!(e, K.ConstTerm, c, 1)
+    fn = addnode!(e, K.ConstTerm, f, 1)
+    codomain = addnode!(e, K.App, family, var)
+    app = addnode!(e, K.App, fn, var)
+    e.declarations[c] = K.Declaration(e.paramsid, addnode!(e, K.Pi, prop, prop), 0)
+    e.declarations[f] = K.Declaration(e.paramsid, addnode!(e, K.Pi, prop, codomain), 0)
+    dom = K.mksort(e, K.ZERO)
+    x, y = K.mkvar(e, 0, dom), K.mkvar(e, 0, dom)
+    left, right = K.pushenv(e, K.EMPTY, x), K.pushenv(e, K.EMPTY, y)
+    inferapp(env) = K.closuretype(e, app, env, K.IDSUB, true)
+    want = K.syntaxtype(e, codomain, left, K.IDSUB)
+    for _ in 1:3
+        t = inferapp(left)
+        @test (t.id == codomain && t.env == K.EMPTY && t.value == x)
+        @test K.convertclosures(e, t, want)
+        @test !K.convertclosures(e, inferapp(right), want)
+        @test K.defeq(e, K.materialize(e, t), K.materialize(e, want))
+    end
+    bad = addnode!(e, K.App, fn, prop)
+    K.closuretype(e, bad, K.EMPTY, K.IDSUB, false)
+    @test_throws K.Verdict K.closuretype(e, bad, K.EMPTY, K.IDSUB, true)
+    @test any(j -> j.key != 0, e.tables.judgments)
+    K.resetvalues!(e)
+    @test all(j -> j.key == 0, e.tables.judgments)
 end

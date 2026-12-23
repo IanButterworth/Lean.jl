@@ -246,6 +246,7 @@ struct ValueTables
     checked::Memo{Entry}
     inferred::Memo{Entry}
     inferagrees::ScopeWindow
+    judgments::Vector{CheckedClosure}
 end
 # Capacity, in slots, of every sized table in a `ValueTables`.
 const DURABLE_SIZES = (
@@ -319,6 +320,7 @@ function checkingmemos(sizes)
         Memo(sizes.checked),
         Memo(sizes.inferred),
         ScopeWindow(sizes.inferagrees),
+        fill(EMPTY_CHECKED, min(sizes.inferagrees, 1 << 20)),
     )
 end
 function ValueTables(sizes)
@@ -331,11 +333,14 @@ function ValueTables()
     return ValueTables(merge(DURABLE_SIZES, INITIAL_WINDOWS))
 end
 
-# These four windows contain optional exact-key hits. Discarding them leaves
+# These windows contain optional exact-key hits. Discarding them leaves
 # every handle valid, including those in the interning and proof tables.
 function widenwindows(t::ValueTables)
     fields = ntuple(Val(fieldcount(ValueTables))) do i
         name = fieldname(ValueTables, i)
+        if name == :judgments
+            return fill(EMPTY_CHECKED, 1 << 20)
+        end
         return haskey(INITIAL_WINDOWS, name) ? ScopeWindow(DURABLE_SIZES[name]) : getfield(t, i)
     end
     return ValueTables(fields...)
@@ -364,6 +369,7 @@ function clearscopes!(t::ValueTables)
     clear!(t.closures)
     clear!(t.alpha)
     clear!(t.inferagrees)
+    fill!(t.judgments, EMPTY_CHECKED)
     clear!(t.envs)
     clear!(t.insts)
     return clear!(t.spines)
@@ -393,6 +399,7 @@ function recyclescopes!(t::ValueTables)
     clear!(t.alpha)
     clear!(t.trims)
     clear!(t.inferagrees)
+    fill!(t.judgments, EMPTY_CHECKED)
     clear!(t.envs)
     clear!(t.insts)
     return recycle!(t.spines)

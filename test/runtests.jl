@@ -1318,17 +1318,17 @@ end
     p = K.evaluate(e, prop, K.EMPTY, K.IDSUB)
     var = K.mkvar(e, 0, p)
     env = K.pushenv(e, K.EMPTY, var)
-    K.pushstack!(e, Val(:exprstack), x)
-    K.pushstack!(e, Val(:exprstack), prop)
-    run() = K.consumeargs(e, pi, 2, 0, env, K.IDSUB, true)
-    @test run() == p
-    @test !K.coldpi(e, pi, p)
+    fun = K.syntaxtype(e, ft, K.EMPTY, K.IDSUB)
+    partial = K.applytype(e, fun, prop, env, K.IDSUB, true)
+    @test partial.id == arrow
+    @test partial.value == K.NONE
+    run(scope = env) = K.materialize(e, K.applytype(e, partial, x, scope, K.IDSUB, true))
     @test run() == p
     @test K.ispi(e, K.instpi(e, pi, p))
     @test run() == p
     # A successful first application must never suppress a later domain check.
     bad = K.pushenv(e, K.EMPTY, K.mkvar(e, 1, K.mksort(e, e.nodes[type].a)))
-    @test_throws K.Verdict K.consumeargs(e, pi, 2, 0, bad, K.IDSUB, true)
+    @test_throws K.Verdict run(bad)
 end
 
 @testset "supports beyond the packed field stay exact" begin

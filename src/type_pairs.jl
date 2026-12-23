@@ -17,7 +17,12 @@ function paircapture(e, scope::PairScope, index::Int32)
     return inenv(index, envsize(e, scope.env)) ? envget(e, scope.env, index) : NONE
 end
 
-function matchingcapture(e, a, b, op::CaptureTest)
+function matchesop(e, a, b, op::PairTest)
+    if op.op == LevelEq
+        return instantiatelevel(e, op.left, a.sub) == instantiatelevel(e, op.right, b.sub)
+    elseif op.op == LevelsEq
+        return instantiate(e, op.left, a.sub) == instantiate(e, op.right, b.sub)
+    end
     x = paircapture(e, a, op.left)
     return !isnone(x) && x != UNUSED && x == paircapture(e, b, op.right)
 end
@@ -36,9 +41,12 @@ function pairbound(e, w, i, j, depth)
     if i < depth || j < depth
         return i == j
     end
-    op = CaptureTest(i - depth, j - depth)
+    return emitpair(e, w, PairTest(SlotEq, i - depth, j - depth))
+end
+
+function emitpair(e, w, op)
     if iszero(w.base)
-        return matchingcapture(e, w.left, w.right, op)
+        return matchesop(e, w.left, w.right, op)
     end
     if w.count == PAIR_TESTS
         return false
@@ -48,7 +56,16 @@ function pairbound(e, w, i, j, depth)
     return true
 end
 
-# Open both binders symbolically. Only raw constructor equality is used.
+function pairleaf(e, w, a, b)
+    if a.tag == SortTerm
+        return (a.a == b.a && !leveldependent(a)) || emitpair(e, w, PairTest(LevelEq, a.a, b.a))
+    elseif a.tag == ConstTerm && a.a == b.a
+        return (a.b == b.b && !leveldependent(a)) || emitpair(e, w, PairTest(LevelsEq, a.b, b.b))
+    end
+    return a.a == b.a && a.b == b.b && a.c == b.c && a.tag in (NatLit, StrLit, BytesLit)
+end
+
+# Open both binders symbolically. Compare substituted levels at run time.
 # Branches outside the fragment or beyond the walk budget go to NbE.
 function walkpair(e, w::PairWalk, i::Int32, j::Int32, depth::Int32)::Bool
     w.budget -= 1
@@ -67,7 +84,7 @@ function walkpair(e, w::PairWalk, i::Int32, j::Int32, depth::Int32)::Bool
     elseif a.tag == Proj
         return a.a == b.a && a.b == b.b && walkpair(e, w, a.c, b.c, depth)
     end
-    return a.a == b.a && a.b == b.b && a.c == b.c && a.tag in (SortTerm, ConstTerm, NatLit, StrLit, BytesLit)
+    return pairleaf(e, w, a, b)
 end
 
 function runpair(e, base, count, a, b)
@@ -75,19 +92,15 @@ function runpair(e, base, count, a, b)
         return false
     end
     for k in base:(base + count - 1)
-        if !matchingcapture(e, a, b, e.typepairs.code[k])
+        if !matchesop(e, a, b, e.typepairs.code[k])
             return false
         end
     end
     return true
 end
 
-# Both inputs are checked types. Different universe substitutions require
-# ordinary conversion unless both terms are independent of levels.
+# Both inputs are checked types. Cache programs, never their outcomes.
 function typepair(e, i::Int32, a::PairScope, j::Int32, b::PairScope, binder::Bool)::Bool
-    if a.sub != b.sub && (leveldependent(termnode(e, i)) || leveldependent(termnode(e, j)))
-        return false
-    end
     key = nodeword(i, j) | (UInt64(binder) << 63)
     slot = Int(scopehash(key) & UInt64(PAIR_SLOTS - 1)) + 1
     entry = e.typepairs.entries[slot]
@@ -103,28 +116,4 @@ function typepair(e, i::Int32, a::PairScope, j::Int32, b::PairScope, binder::Boo
         e.typepairs.entries[slot] = entry
     end
     return runpair(e, base, Int(entry.count), a, b)
-end
-
-# Check both premises of application before comparing its dependent result.
-# On a miss, reuse the checked prefix and argument in ordinary conversion.
-function checkpairapp(e, app, env, sub, ty, want)::Bool
-    tick!(e)
-    t = infer(e, app.a, env, sub, true)
-    p, r, _, x = preparearg(e, t, app.b, env, sub, true)
-    if !r.typed && typepair(e, r.a, PairScope(Env(r.c), r.d, x), ty, want, false)
-        return true
-    end
-    return defeq(e, instpi(e, p, x), evaluate(e, ty, want.env, want.sub))
-end
-
-function pairedarg(e, arg, env, sub, check, ty, capture, levels, body)
-    app = termnode(e, arg)
-    if check && app.tag == App && !isclosed(app) && termnode(e, app.a).tag != Lam
-        if !checkpairapp(e, app, env, sub, ty, PairScope(capture, levels))
-            mismatch(arg)
-        end
-        return readszero(body) ? evaluate(e, arg, env, sub) : UNUSED
-    end
-    dom = evaluate(e, ty, capture, levels)
-    return spinearg(e, arg, env, sub, check, dom, body)
 end

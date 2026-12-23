@@ -1,9 +1,11 @@
 # Lean.jl
 
 Lean.jl is a Lean kernel checker written in Julia. It checks declarations from
-`leanexport` NDJSON using normalization by evaluation.
+`leanexport` NDJSON using a closure-based type checker. The checker walks
+application spines, specializes recurring type comparisons to small programs,
+and uses reduction and conversion for the remaining equality obligations.
 
-Lean.jl checks Lean 4.38.0-rc1 exports, including the complete Mathlib library.
+This branch targets Lean 4.38.0-rc1 exports. The historical Arena and CI results below refer to their linked revisions.
 See the [Lean Kernel Arena submission](https://github.com/leanprover/lean-kernel-arena/pull/509)
 and the [architecture overview](ARCHITECTURE.md).
 
@@ -59,7 +61,22 @@ There were no errors, timeouts or declines.
 The downloadable suite omits large exports such as Mathlib. Its contents
 change during a round. To reproduce a run, retain the archive and its SHA-256.
 
-## Full Mathlib benchmark
+## Local instruction counts
+
+On x86-64 Linux with DynamoRIO and its sample clients installed, run
+
+```sh
+bench/dynamorio.sh /opt/DynamoRIO 2 Init.ndjson . /path/to/another/checkout
+```
+
+Choose an available logical CPU in place of 2. The script precompiles each
+checkout separately, then counts execution from Julia startup through a
+successful check. It records input SHA-256, Julia and DynamoRIO versions,
+and checkout revisions. The sample client counts dynamic instructions by
+basic block. Use the same client and toolchain for both checkouts. Arena
+and the full CI comparison use hardware counters with different semantics.
+
+## Historical full Mathlib benchmark
 
 On Julia 1.14.0-rc1, Lean.jl retired **253.324 billion user-space instructions**
 to check the complete Lean 4.38.0-rc1 Mathlib export. This was 1.18% fewer

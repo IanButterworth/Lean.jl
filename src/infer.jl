@@ -103,84 +103,6 @@ function checkedtype(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32)::Va
     key, h = evalkey(n, id, env, infersub(e, n, IDSUB, true))
     return getvalue(e, Val(:checked), key, h)
 end
-# Record one observation without allocating a Pi. A second use of the same
-# binder and argument requests a real cached instantiation. The observation
-# has no value handle in its low word, so every other lookup treats it as a miss.
-@inline function coldpi(e::ExportEnv, p::Value, x::Value)
-    key = nodeword(ordinal(p), ordinal(x))
-    h = scopehash(key)
-    if !iszero(memoget(e.tables.insts, key, h))
-        return false
-    end
-    scopeput!(e.tables.insts, key, h, UInt64(1) << 32)
-    return true
-end
-@inline function fusible(e, p, x, r, body)
-    return body.tag == Pi && !r.typed && e.probefuel < 0 && !e.alpha &&
-        readszero(body) && coldpi(e, p, x)
-end
-@cycleinline function spinearg(e, arg, env, sub, check, dom, body)
-    n = termnode(e, arg)
-    if n.tag == Bound
-        v = envget(e, env, n.a)
-        if check && !(@defeq(e, @boundtype(e, v), dom))
-            mismatch(arg)
-        end
-        return readszero(body) ? v : UNUSED
-    end
-    if check && n.tag == App && !isclosed(n)
-        if !(@defeq(e, @inferopen(e, arg, n, env, sub, true), dom))
-            mismatch(arg)
-        end
-    elseif check
-        checkargtype(e, n, arg, env, sub, dom)
-    end
-    return readszero(body) ? @evaluate(e, arg, env, sub, n) : UNUSED
-end
-@cycleinline function finishpi(e, id, capture, sub, x, n)
-    if n.tag == Bound
-        return instbound(e, n.a, capture, x)
-    end
-    parent = isclosed(n) ? EMPTY : pushenv(e, capture, x)
-    return @evaluate(e, id, parent, sub, n)
-end
-# Check every domain under the accumulated substitution, without allocating
-# the intervening Pi closures. The caller's argument scope is kept separate.
-function followpis(e, r, n, x, i, base, env, sub, check)
-    capture = Env(r.c)
-    while true
-        tick!(e)
-        capture = isclosed(n) ? EMPTY : pushenv(e, capture, x)
-        body = termnode(e, n.b)
-        x = pairedarg(e, e.exprstack[i], env, sub, check, n.a, capture, r.d, body)
-        i -= 1
-        if i == base || body.tag != Pi
-            return @finishpi(e, n.b, capture, r.d, x, body), i
-        end
-        n = body
-    end
-    return
-end
-# Expose the domain and check one argument before choosing the Pi instantiation path.
-@cycleinline function preparearg(e, t, arg, env, sub, check)
-    p = @topi(e, t)
-    r = rec(e, p)
-    body = termnode(e, r.a)
-    x = @spinearg(e, arg, env, sub, check, Value(r.b), body)
-    return p, r, body, x
-end
-@cycleinline function consumeargs(e, t, i, base, env, sub, check)
-    while i > base
-        p, r, body, x = @preparearg(e, t, e.exprstack[i], env, sub, check)
-        i -= 1
-        if i > base && fusible(e, p, x, r, body)
-            t, i = followpis(e, r, body, x, i, base, env, sub, check)
-        else
-            t = @instpi(e, p, x)
-        end
-    end
-    return t
-end
 function sharedprefix(n::Node)
     return usecount(n) >= 2 && shortspinelength(n) < SPINE_LIMIT
 end
@@ -198,31 +120,8 @@ end
     end
     return id, n
 end
-# Consume a single argument without reserving a slot on the expression stack.
-@cycleinline function inferone(e, app, head, env, sub, check)::Value
-    if check && head.tag == Lam
-        return inferredex(e, app.a, head, env, sub, app.b)
-    end
-    t = @infer(e, app.a, env, sub, check)
-    p, _, _, x = @preparearg(e, t, app.b, env, sub, check)
-    return @instpi(e, p, x)
-end
 @cycleinline function inferspine(e::ExportEnv, id::Int32, app::Node, env::Env, sub::Int32, check::Bool)::Value
-    head = termnode(e, app.a)
-    if head.tag != App || sharedprefix(head)
-        return @inferone(e, app, head, env, sub, check)
-    end
-    base = length(e.exprstack)
-    id, n = collectargs!(e, id)
-    last = length(e.exprstack)
-    if check && n.tag == Lam
-        t, last = inferredex(e, id, n, env, sub, e.exprstack[last]), last - 1
-    else
-        t = @infer(e, id, env, sub, check)
-    end
-    t = @consumeargs(e, t, last, base, env, sub, check)
-    truncate!(e.exprstack, base)
-    return t
+    return materialize(e, closuretype(e, id, env, sub, check))
 end
 @cycleinline function infernode(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, check::Bool)::Value
     tick!(e)
@@ -322,18 +221,7 @@ function infersort(e::ExportEnv, level::Int32, sub::Int32, check::Bool)::Value
     return mksort(e, universe!(e.universes, LSucc, instantiatelevel(e, level, sub)))
 end
 function inferconst(e::ExportEnv, n::Node, sub::Int32, check::Bool)::Value
-    d = get(e.declarations, n.a, nothing)
-    if isnothing(d)
-        undeclared(e, n.a)
-    end
-    levels = levellist(e, n.b)
-    if !(length(levels) == length(declparams(e, d)))
-        reject("universe arity mismatch")
-    end
-    if check
-        foreach(l -> checklevel(e, l), levels)
-    end
-    return consttype(e, mkconst(e, n.a, instantiate(e, n.b, sub)))
+    return materialize(e, declaredtype(e, n, sub, check))
 end
 # Every universe parameter must be declared by the checked declaration.
 function checklevel(e::ExportEnv, level::Int32)
@@ -420,78 +308,15 @@ end
 function inferlet(e::ExportEnv, n::Node, env::Env, sub::Int32, check::Bool)::Value
     if check
         sortof(e, n.a, env, sub, true)
-        if !(@defeq(e, infer(e, n.b, env, sub, true), @evaluate(e, n.a, env, sub)))
+        if !checksagainst(e, n.b, env, sub, syntaxtype(e, n.a, env, sub))
             reject("let value type mismatch")
         end
     end
     value = readszero(termnode(e, n.c)) ? @evaluate(e, n.b, env, sub) : UNUSED
     return infer(e, n.c, pushenv(e, env, value), sub, check)
 end
-# Check the lambda under a generic local before specializing the inferred type.
-function inferredex(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, arg::Int32)::Value
-    tick!(e)
-    sortof(e, n.a, env, sub, true)
-    dom = @evaluate(e, n.a, env, sub)
-    reads = readszero(termnode(e, n.b))
-    localvar = reads ? binderlocal(e, dom) : UNUSED
-    bodytype = inferboundbody(e, n.b, env, sub, localvar, true)
-    if !(@defeq(e, infer(e, arg, env, sub, true), dom))
-        mismatch(arg)
-    end
-    if !(isopen(e, bodytype))
-        return bodytype
-    end
-    if bodytype == localvar
-        return @evaluate(e, arg, env, sub)
-    end
-    p = mkbinder(e, true, true, n.b, dom, trim(e, env, id), sub)
-    return @instpi(e, p, reads ? @evaluate(e, arg, env, sub) : UNUSED)
-end
-
 # A failed argument check, reported out of line.
 @noinline mismatch(arg::Int32) = reject("type mismatch at expression $(arg - 1)")
-# A non-variable argument must have the expected domain; lambdas are checked against it directly.
-@inline function checkargtype(e::ExportEnv, n::Node, arg::Int32, env::Env, sub::Int32, want::Value)::Nothing
-    if n.tag == Lam && ispi(e, want)
-        if !(checklambda(e, arg, env, sub, want))
-            mismatch(arg)
-        end
-    else
-        if !(@defeq(e, @infer(e, arg, env, sub, true), want))
-            mismatch(arg)
-        end
-    end
-    return nothing
-end
-# Whether the lambda `id` has the type `want`: each binder domain is compared with the one expected and
-# the body is checked against the instantiated codomain, so the lambda's own Pi type is never built.
-function checklambda(e::ExportEnv, id::Int32, env::Env, sub::Int32, want::Value)::Bool
-    depth = e.depth
-    r = checklambdain(e, id, env, sub, want)
-    e.depth = depth
-    return r
-end
-function checklambdain(e::ExportEnv, id::Int32, env::Env, sub::Int32, want::Value)::Bool
-    n = termnode(e, id)
-    while lambdaagainstpi(e, n, want)
-        tick!(e)
-        sortof(e, n.a, env, sub, true)
-        dom = @evaluate(e, n.a, env, sub)
-        wd = binderdom(e, want)
-        if !(dom == wd || @defeq(e, dom, wd))
-            return false
-        end
-        reads = readszero(termnode(e, n.b))
-        x = (reads || readszero(@inbounds e.nodes[binderbody(e, want)])) ? binderlocal(e, dom) : UNUSED
-        e.depth += 1
-        env = pushenv(e, env, reads ? x : UNUSED)
-        want = @instpi(e, want, x)
-        id = n.b
-        n = termnode(e, id)
-    end
-    return @defeq(e, infer(e, id, env, sub, true), want)
-end
-lambdaagainstpi(e::ExportEnv, n::Node, want::Value)::Bool = n.tag == Lam && ispi(e, want)
 @noinline function reducetopi(e::ExportEnv, t::Value)::Value
     p = whnf(e, t)
     if !(ispi(e, p))

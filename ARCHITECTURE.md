@@ -63,7 +63,7 @@ See [environment.jl](src/environment.jl) for the store layout and [declarations.
 
 ## 5. External Integrations / APIs
 
-- **Input:** Lean's `leanexport` produces NDJSON; the [README](README.md) specifies Lean 4.36.0 and format 3.1.0 for its quick start.
+- **Input:** Lean's `leanexport` produces NDJSON; the [README](README.md) specifies Lean 4.38.0-rc1 and format 3.2.0 for its quick start.
 - **Julia API:** `Lean.check(path)` or `Lean.check(io)` returns the number of checked declaration groups. A supplied stream is read from its current position and left open. `Lean.Verdict` carries code `1` for rejection or `2` for unsupported cases or resource limits; see [check.jl](src/check.jl).
 - **CLI:** `julia --project=. bin/check.jl [export.ndjson]` reads stdin when the path is omitted. Exit codes are `0` accepted, `1` rejected, `2` unsupported or resource-limited, and `3` internal error.
 - **Lean Kernel Arena:** [bench/arena.jl](bench/arena.jl) checks Arena good/bad NDJSON cases against expected verdicts. The [Arena submission](https://github.com/leanprover/lean-kernel-arena/pull/430) is linked from the README.
@@ -88,7 +88,7 @@ The outstanding performance target is to check the complete Mathlib export on Ju
 
 - **Project:** Lean.jl
 - **Repository:** [tani/Lean.jl](https://github.com/tani/Lean.jl)
-- **Last updated:** 2026-12-08
+- **Last updated:** 2026-12-23
 
 ## 11. Glossary / Acronyms
 
@@ -99,27 +99,34 @@ The outstanding performance target is to check the complete Mathlib export on Ju
 - **Scratch:** Short-lived storage isolated for checking inductive or quotient groups.
 - **Arena:** Lean Kernel Arena, a collection of checker cases and evaluation infrastructure.
 
-## Comparing type closures
+## 12. Checking type closures
 
-The type-pair shortcut in [type_pairs.jl](src/type_pairs.jl) runs at two sites.
-When consuming successive Pi domains, it can check an open application against
-the domain while its final substitution is still pending. It checks the
-function and argument first. For two untyped binder closures, conversion can
-also compare the bodies under one symbolic binder after comparing the domains.
-Here “untyped” means the closure computes a value by evaluation. A closure
-whose body requires type inference takes the existing conversion path.
+[closure_check.jl](src/closure_check.jl) handles every application spine.
+A constant contributes its declared type node and a universe substitution
+after its arity and parameters have been checked. Each argument is checked
+against the current domain before the checker advances to the codomain.
+This includes arguments absent from the result. A syntactic Pi keeps an
+environment for subsequent arguments. The final codomain may hold a pending
+argument at slot zero, avoiding an environment allocation. A computed Pi
+uses the same argument check after reduction exposes the binder.
 
-The first encounter walks both syntax trees. A repeat specializes that walk
-to a conjunction of comparisons between captured slots. At depth d, indices
-below d must coincide. Larger indices refer to captures after subtracting d.
-A pending argument occupies capture zero. Every execution checks the current
-substitutions and actual captures. The cache stores no semantic handles or
-equality verdicts. The key contains both node IDs and the initial binder depth.
-Direct-mapped collisions replace the entry after a full key check.
+A checked judgment is reusable only for the same term and universe context
+when all referenced variables agree. Each store owns its own cache and clears
+it before recycling handles. Unchecked inference cannot populate that cache.
 
-The walk has a 64-node budget and each of 8192 entries holds at most eight
-slot comparisons. Only a successful structural comparison establishes equality.
-Mismatched handles, missing slots, unsupported syntax and resource bounds
-leave the decision to the existing checker. This is a conservative adaptation
-of the [bee-lean pair algorithm](https://github.com/ma4ypic4y/bee-lean/blob/f7d797550b83c3402fed4245b8bcfaade617c187/src/pair.rs).
-Proof irrelevance, unfolding and nontrivial universe conversion remain in NbE.
+[type_pairs.jl](src/type_pairs.jl) compares two checked closures by walking
+their syntax trees together. Under d binders, indices below d must match
+exactly. Larger indices refer to captures after subtracting d. A second
+encounter compiles the walk into comparisons of captures, sort levels and
+constant universe lists. The program key contains both node IDs and the
+initial binder depth. The program has no semantic handles or cached verdicts.
+Every replay reads the current captures and applies both substitutions.
+
+Each walk visits at most 64 nodes. Each of 8192 entries holds at most eight
+tests. A collision evicts the old program. Only success discharges an equality.
+All other cases continue through definitional conversion, which handles
+unfolding, recursors, eta, proof irrelevance and nontrivial universe equalities.
+Evaluation materializes values for that conversion and for consumers that
+require a value. There is one application checker.
+
+The design follows the [bee-lean pair algorithm](https://github.com/ma4ypic4y/bee-lean/blob/f7d797550b83c3402fed4245b8bcfaade617c187/src/pair.rs).

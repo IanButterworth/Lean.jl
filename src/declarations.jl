@@ -8,7 +8,7 @@ const DECLARATION_FUEL = 400_000_000
 const ALPHA_ADAPTIVE_STEPS = 2_000_000
 const ALPHA_PROBE_FUEL = ALPHA_ADAPTIVE_STEPS - 100_000
 # Cached semantic objects retained before the caches are emptied.
-const VALUE_RETENTION = 80_000_000
+const VALUE_RETENTION = 24_000_000
 
 # Intern a list of parameters, copying it when it is new.
 function enterparams!(e::ExportEnv, params::Vector{Int32})
@@ -194,8 +194,7 @@ function checkvaluein(e::ExportEnv, body::Int32, ty::Int32)
         env = pushenv(e, env, x)
         body, ty = b.b, t.b
     end
-    actual = infer(e, body, env, IDSUB, true)
-    if !defeq(e, actual, evaluate(e, ty, env, IDSUB))
+    if !checksagainst(e, body, env, IDSUB, syntaxtype(e, ty, env, IDSUB))
         reject("type mismatch at expression $(body - 1)")
     end
     return nothing
