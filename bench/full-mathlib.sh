@@ -11,6 +11,19 @@ lscpu > results/cpu.txt
 echo "CPU $cpu, input SHA-256 $EXPORT_SHA"
 printf 'checker\trevision\tinstructions\twall_s\tuser_s\tsystem_s\tpeak_KiB\n' > results/counts.tsv
 
+# Sample the runner outside perf. Keep progress in the job log even when
+# the measured process exits before a result row is available.
+monitor_memory() {
+    while sleep 30; do
+        date -u
+        awk '/^(MemAvailable|SwapFree):/ {print}' /proc/meminfo
+        ps -eo comm,rss,etime,pcpu --sort=-rss | head -n 5 || true
+    done
+}
+monitor_memory &
+monitor_pid=$!
+trap 'kill "$monitor_pid" 2>/dev/null || true' EXIT
+
 measure() {
     local name=$1 rev=$2
     shift 2

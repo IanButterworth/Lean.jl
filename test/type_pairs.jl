@@ -76,3 +76,16 @@ end
     K.resetvalues!(e)
     @test all(j -> j.key == 0, e.tables.judgments)
 end
+
+@testset "declaration boundaries account for uninterned values" begin
+    e = skipenv()
+    st = e.store
+    initial = K.livebytes(st)
+    K.mkvar(e, 0, K.mksort(e, K.ZERO))
+    @test K.livebytes(st) > initial
+    # Exercise accounting without allocating gigabytes of argument slots.
+    st.nargs = K.STORE_BUDGET ÷ sizeof(K.Value) + 1
+    K.startdeclaration!(e)
+    @test st.nargs == 0
+    @test K.livebytes(st) == initial
+end

@@ -8,7 +8,14 @@ const DECLARATION_FUEL = 400_000_000
 const ALPHA_ADAPTIVE_STEPS = 2_000_000
 const ALPHA_PROBE_FUEL = ALPHA_ADAPTIVE_STEPS - 100_000
 # Cached semantic objects retained before the caches are emptied.
-const VALUE_RETENTION = 24_000_000
+const VALUE_RETENTION = 12_000_000
+# Fresh conversion locals and their argument tails need not have memo entries.
+# Bound their live storage independently of the number of cached judgments.
+const STORE_BUDGET = 768 << 20
+function livebytes(st::Store)
+    return Int(st.count) * (sizeof(Rec) + 4sizeof(Value)) +
+        st.nargs * sizeof(Value) + Int(st.nenvs) * sizeof(EnvRec)
+end
 
 # Intern a list of parameters, copying it when it is new.
 function enterparams!(e::ExportEnv, params::Vector{Int32})
@@ -34,7 +41,7 @@ function resetvalues!(e::ExportEnv)
 end
 function startdeclaration!(e::ExportEnv)
     count = retained(e)
-    if count > VALUE_RETENTION
+    if count > VALUE_RETENTION || livebytes(e.store) > STORE_BUDGET
         resetvalues!(e)
     elseif count > 4 * INITIAL_WINDOWS.agrees && length(e.tables.agrees.entries) == INITIAL_WINDOWS.agrees
         e.tables = widenwindows(e.tables)

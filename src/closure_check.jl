@@ -33,6 +33,10 @@ function closuretype(e, id, env, sub, check)::TypeClosure
     n = termnode(e, id)
     if n.tag == Bound
         return TypeClosure(boundtype(e, envget(e, env, n.a)))
+    elseif n.tag == App && alphaactive(e)
+        # Reuse the existing alpha-equivalent judgment cache for expensive
+        # scopes. On a miss inferspine calls synthesize on the same node.
+        return TypeClosure(infer(e, id, env, sub, check))
     elseif n.tag == App || n.tag == ConstTerm
         if check && !e.nomemo && sub == IDSUB
             return checkedclosure(e, id, n, env)

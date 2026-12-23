@@ -121,7 +121,7 @@ end
     return id, n
 end
 @cycleinline function inferspine(e::ExportEnv, id::Int32, app::Node, env::Env, sub::Int32, check::Bool)::Value
-    return materialize(e, closuretype(e, id, env, sub, check))
+    return materialize(e, synthesize(e, id, app, env, sub, check))
 end
 @cycleinline function infernode(e::ExportEnv, id::Int32, n::Node, env::Env, sub::Int32, check::Bool)::Value
     tick!(e)
