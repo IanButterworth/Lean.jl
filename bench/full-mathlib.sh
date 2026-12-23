@@ -14,7 +14,20 @@ printf 'checker\trevision\tinstructions\twall_s\tuser_s\tsystem_s\tpeak_KiB\n' >
 # Sample the runner outside perf. Keep progress in the job log even when
 # the measured process exits before a result row is available.
 monitor_memory() {
-    while sleep 30; do
+    local pid rss
+    while sleep 1; do
+        if [[ -s results/checker.pid ]]; then
+            read -r pid < results/checker.pid || continue
+            [[ $pid =~ ^[1-9][0-9]+$ ]] || continue
+            grep -Fzxq "$input" "/proc/$pid/cmdline" 2>/dev/null || continue
+            rss=$(awk '/^VmRSS:/ {print $2}' "/proc/$pid/status" 2>/dev/null) || continue
+            if (( rss > 13 * 1024 * 1024 )); then
+                echo "Stopping checker at $rss KiB to preserve runner logs" >&2
+                kill -KILL "$pid" || true
+                return
+            fi
+        fi
+        (( SECONDS % 30 == 0 )) || continue
         date -u
         awk '/^(MemAvailable|SwapFree):/ {print}' /proc/meminfo
         ps -eo comm,rss,etime,pcpu --sort=-rss | head -n 5 || true
@@ -29,12 +42,14 @@ measure() {
     shift 2
     local count
     local file="results/$name"
+    rm -f results/checker.pid
     echo "Checking $name $rev on CPU $cpu"
     # Only perf requires privileges. Drop them before executing the checker.
     /usr/bin/time -f '%e\t%U\t%S\t%M' -o "$file.time" \
         sudo taskset -c "$cpu" perf stat --no-big-num -x , -e instructions:u -- \
         /usr/bin/setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --reset-env -- \
-        /usr/bin/env OPENBLAS_NUM_THREADS=1 LEAN_JL_PROGRESS=1 "$@" "$input" 2>&1 | tee "$file.log"
+        /usr/bin/env OPENBLAS_NUM_THREADS=1 LEAN_JL_PROGRESS=1 \
+        /bin/sh -c 'echo $$ > results/checker.pid; exec "$@"' sh "$@" "$input" 2>&1 | tee "$file.log"
     count=$(awk -F, '$3=="instructions:u" && $1~/^[1-9][0-9]*$/ && $5+0>=99.99 {print $1}' "$file.log")
     [[ $count =~ ^[1-9][0-9]+$ ]]
     printf '%s\t%s\t%s\t%s\n' "$name" "$rev" "$count" "$(cat "$file.time")" | tee -a results/counts.tsv
@@ -43,7 +58,7 @@ measure() {
 check_lean() {
     local name=$1 project=$2
     measure "$name" "$(git -C "$project" rev-parse HEAD)" "$(command -v julia)" \
-        -O3 --min-optlevel=3 --inline=yes --startup-file=no --threads=1 --project="$project" "$project/bin/check.jl"
+        --heap-size-hint=4G -O3 --min-optlevel=3 --inline=yes --startup-file=no --threads=1 --project="$project" "$project/bin/check.jl"
 }
 
 check_lean candidate "$root"
