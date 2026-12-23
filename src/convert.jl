@@ -325,9 +325,10 @@ function samebinderbodies(e::ExportEnv, rt::Rec, rs::Rec)::Bool
     end
     return alignedbinderbodies(e, rt, rs)
 end
+# Conversion may open a closure containing a local interned at the current depth.
 function binderfresh(e::ExportEnv, rt::Rec, rs::Rec, sd::Value)::Value
     reads = readszero(e.nodes[rt.a]) || readszero(e.nodes[rs.a])
-    return reads ? binderlocal(e, sd) : UNUSED
+    return reads ? mkvar(e, e.depth, sd) : UNUSED
 end
 
 # Whether the head's declared type shows `v` is a type, hence not a proof.
@@ -905,7 +906,7 @@ function etabody(e::ExportEnv, t::Value, s::Value, p::Value)::Bool
         return false
     end
     depth = e.depth
-    x = binderlocal(e, pd)
+    x = mkvar(e, e.depth, pd)
     e.depth += 1
     r = @defeq(e, enter(e, t, x), applyval(e, s, x))
     e.depth = depth
@@ -1055,7 +1056,7 @@ function partialeta(e, t, s)::Bool
     if !(@defeq(e, dom, binderdom(e, b)))
         return false
     end
-    x = binderlocal(e, dom)
+    x = mkvar(e, e.depth, dom)
     e.depth += 1
     result = @defeq(e, applyval(e, t, x), applyval(e, s, x))
     e.depth -= 1

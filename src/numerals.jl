@@ -186,7 +186,7 @@ function natpow(e::ExportEnv, x, y)::Value
         return mknat(e, iszero(y) ? UInt64(1) : x)
     end
     bits = ndigits(x; base = 2)
-    if !(y <= div(8_000_000, bits))
+    if !(y <= div(32_000_000, bits))
         decline("numeral allocation limit")
     end
     if x isa UInt64 && y <= div(64, bits)
@@ -199,7 +199,7 @@ function natshift(e::ExportEnv, x, y)::Value
         return mknat(e, UInt64(0))
     end
     bits = ndigits(x; base = 2)
-    if !(y <= 8_000_000 - bits)
+    if !(y <= 32_000_000 - bits)
         decline("numeral allocation limit")
     end
     if x isa UInt64 && y <= 64 - bits

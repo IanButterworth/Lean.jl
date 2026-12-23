@@ -89,30 +89,43 @@ function rigidspine(e::ExportEnv, a::Value, b::Value)::Bool
 end
 # Whether any argument of the spine `v` mentions `id`. Arguments are read afresh
 # because checking may grow the store.
-function mentionsargs(e::ExportEnv, v::Value, id)::Bool
+function mentionsargs(e::ExportEnv, v::Value, id, seen)::Bool
     for i in 1:nargs(e, v)
-        if mentions(e, argument(e, v, i), id)
+        if mentions(e, argument(e, v, i), id, seen)
             return true
         end
     end
     return false
 end
 function mentions(e::ExportEnv, v::Value, id)::Bool
+    return mentions(e, v, id, Set{Value}())
+end
+
+# Each reachable value needs visiting only once for a fixed constant name.
+function mentions(e::ExportEnv, v::Value, id, seen)::Bool
     v = force(e, v)
+    if v in seen
+        return false
+    end
+    push!(seen, v)
+    return mentionsnode(e, v, id, seen)
+end
+
+function mentionsnode(e::ExportEnv, v::Value, id, seen)::Bool
     if isconst(e, v)
         return constname(e, v) == id
     end
     if isapp(e, v)
-        return mentions(e, apphead(e, v), id) || mentionsargs(e, v, id)
+        return mentions(e, apphead(e, v), id, seen) || mentionsargs(e, v, id, seen)
     end
     if isproj(e, v)
-        return mentions(e, projsource(e, v), id)
+        return mentions(e, projsource(e, v), id, seen)
     end
     if !(isbinder(e, v))
         return false
     end
     dom = force(e, binderdom(e, v))
-    return mentions(e, dom, id) || mentions(e, enter(e, v, mkvar(e, 0, dom)), id)
+    return mentions(e, dom, id, seen) || mentions(e, enter(e, v, mkvar(e, 0, dom)), id, seen)
 end
 function peel(e::ExportEnv, v::Value, x::Value; pi = true)
     if !(isbinder(e, v) && rec(e, v).pi == pi && rigid(e, binderdom(e, v), vartype(e, x)))
