@@ -172,6 +172,9 @@ const ALPHA_FAILED_LIMIT = 1 << 15
 alphaactive(e::ExportEnv)::Bool = e.alpha
 
 function enterexpensive!(e::ExportEnv)::Nothing
+    if get(ENV, "LEAN_JL_PROGRESS", "") == "1"
+        println(stderr, "expensive nodes=", length(e.nodes), " retained=", retained(e), " bytes=", livebytes(e.store))
+    end
     e.alpha = true
     e.itehead = e.ite[1]
     e.fuel = DECLARATION_FUEL - ALPHA_ADAPTIVE_STEPS

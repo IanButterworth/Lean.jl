@@ -89,3 +89,17 @@ end
     @test e.store !== st
     @test K.livebytes(e.store) == initial
 end
+
+@testset "conversion locals are fresh for both captures" begin
+    e = skipenv()
+    dom = K.mksort(e, K.ZERO)
+    body = addnode!(e, K.Bound, 0)
+    bind(env) = K.rec(e, K.mkbinder(e, true, false, body, dom, env, K.IDSUB))
+    a = bind(K.EMPTY)
+    x = K.binderfresh(e, a, a, dom)
+    @test x == K.binderfresh(e, a, a, dom)
+    @test x != K.binderlocal(e, dom)
+    b = bind(K.pushenv(e, K.EMPTY, x))
+    @test x != K.binderfresh(e, a, b, dom)
+    @test x != K.binderfresh(e, b, a, dom)
+end

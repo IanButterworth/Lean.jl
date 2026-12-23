@@ -23,7 +23,7 @@ monitor_memory() {
             rss=$(awk '/^VmRSS:/ {print $2}' "/proc/$pid/status" 2>/dev/null) || continue
             if (( rss > 13 * 1024 * 1024 )); then
                 echo "Stopping checker at $rss KiB to preserve runner logs" >&2
-                kill -KILL "$pid" || true
+                kill -TERM "$pid" || true
                 return
             fi
         fi

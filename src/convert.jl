@@ -331,7 +331,16 @@ end
 # Conversion may open a closure containing a local interned at the current depth.
 function binderfresh(e::ExportEnv, rt::Rec, rs::Rec, sd::Value)::Value
     reads = readszero(e.nodes[rt.a]) || readszero(e.nodes[rs.a])
-    return reads ? mkvar(e, e.depth, sd) : UNUSED
+    if !reads
+        return UNUSED
+    end
+    # The variable is created after both immutable environments and its
+    # domain. None can capture it on reuse. Reserve the high bit to keep
+    # these keys separate from the depth-indexed locals used by inference.
+    key = (nodeword(rt.c, rs.c) | (UInt64(1) << 63), word(sd) % UInt32)
+    h = keyhash(key)
+    old = getvalue(e, Val(:locals), key, h)
+    return isnone(old) ? putvalue!(e, Val(:locals), key, h, mkvar(e, e.depth, sd)) : old
 end
 
 # Whether the head's declared type shows `v` is a type, hence not a proof.

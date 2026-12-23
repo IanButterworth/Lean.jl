@@ -133,7 +133,8 @@ function checkedargument(e, dom, body, arg, env, sub, check)
 end
 
 function checksagainst(e, id, env, sub, want::TypeClosure)::Bool
-    if termnode(e, id).tag == Lam
+    # In large shared DAGs retain the inferred lambda judgment for repeated uses.
+    if termnode(e, id).tag == Lam && !alphaactive(e)
         return checklambda(e, id, env, sub, want)
     end
     return convertclosures(e, closuretype(e, id, env, sub, true), want)
