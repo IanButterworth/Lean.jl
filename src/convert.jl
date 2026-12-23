@@ -328,7 +328,25 @@ end
 # Conversion may open a closure containing a local interned at the current depth.
 function binderfresh(e::ExportEnv, rt::Rec, rs::Rec, sd::Value)::Value
     reads = readszero(e.nodes[rt.a]) || readszero(e.nodes[rs.a])
-    return reads ? mkvar(e, e.depth, sd) : UNUSED
+    if !reads
+        return UNUSED
+    end
+    # Both environments and the domain predate the local allocated for this key.
+    # Reusing it cannot capture a free variable in either opened body.
+    key = (nodeword(rt.c, rs.c) | FLAG_RESULT, word(sd) % UInt32)
+    return conversionlocal(e, sd, key)
+end
+
+# Distinct namespaces for binder captures, eta operands and inference depths.
+function conversionlocal(e::ExportEnv, dom::Value, key::Key)::Value
+    h = keyhash(key)
+    old = getvalue(e, Val(:locals), key, h)
+    return isnone(old) ? putvalue!(e, Val(:locals), key, h, mkvar(e, e.depth, dom)) : old
+end
+
+function etalocal(e::ExportEnv, t::Value, s::Value, dom::Value)::Value
+    key = (PairKey(t, s) | FLAG_RESULT | FLAG_PRESENT, word(dom) % UInt32)
+    return conversionlocal(e, dom, key)
 end
 
 # Whether the head's declared type shows `v` is a type, hence not a proof.
@@ -906,7 +924,7 @@ function etabody(e::ExportEnv, t::Value, s::Value, p::Value)::Bool
         return false
     end
     depth = e.depth
-    x = mkvar(e, e.depth, pd)
+    x = etalocal(e, t, s, pd)
     e.depth += 1
     r = @defeq(e, enter(e, t, x), applyval(e, s, x))
     e.depth = depth
@@ -1056,7 +1074,7 @@ function partialeta(e, t, s)::Bool
     if !(@defeq(e, dom, binderdom(e, b)))
         return false
     end
-    x = mkvar(e, e.depth, dom)
+    x = etalocal(e, t, s, dom)
     e.depth += 1
     result = @defeq(e, applyval(e, t, x), applyval(e, s, x))
     e.depth -= 1

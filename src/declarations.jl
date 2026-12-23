@@ -8,7 +8,15 @@ const DECLARATION_FUEL = 400_000_000
 const ALPHA_ADAPTIVE_STEPS = 2_000_000
 const ALPHA_PROBE_FUEL = ALPHA_ADAPTIVE_STEPS - 100_000
 # Cached semantic objects retained before the caches are emptied.
-const VALUE_RETENTION = 80_000_000
+const VALUE_RETENTION = 36_000_000
+# Semantic values can grow independently of their memo tables. Bound their
+# storage as well; leave room for the input and persistent declarations.
+const STORE_BUDGET = 1536 << 20
+
+function livebytes(st::Store)
+    return Int(st.count) * (sizeof(Rec) + 4sizeof(Value)) +
+        st.nargs * sizeof(Value) + Int(st.nenvs) * sizeof(EnvRec)
+end
 
 # Intern a list of parameters, copying it when it is new.
 function enterparams!(e::ExportEnv, params::Vector{Int32})
@@ -28,10 +36,20 @@ function resetvalues!(e::ExportEnv)
     e.nextscoped = SCOPED_INTERVAL
     return nothing
 end
+# At a declaration boundary no semantic handle survives. Drop the reserved
+# mappings as well as their entries; the GC cannot account for mmap pages.
+@noinline function renewstore!(e::ExportEnv)
+    e.tables = ValueTables()
+    e.store = Store()
+    e.nextscoped = SCOPED_INTERVAL
+    GC.gc(true)
+    return nothing
+end
+
 function startdeclaration!(e::ExportEnv)
     count = retained(e)
-    if count > VALUE_RETENTION
-        resetvalues!(e)
+    if count > VALUE_RETENTION || livebytes(e.store) > STORE_BUDGET
+        renewstore!(e)
     elseif e.store.count >= e.nextscoped
         renewscoped!(e.tables)
         e.nextscoped = Int(e.store.count) + SCOPED_INTERVAL

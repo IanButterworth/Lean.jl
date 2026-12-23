@@ -108,3 +108,37 @@ end
     K.resetvalues!(e)
     @test all(key -> K.getflag(e, t, key, K.scopehash(key)) == -1, keys)
 end
+
+@testset "conversion locals are reused only for the same captures" begin
+    e = skipenv()
+    dom = K.mksort(e, K.ZERO)
+    K.addnode!(e, 0, K.Node(K.Bound, 0))
+    K.addnode!(e, 1, K.Node(K.Bound, 1))
+    a = K.mkbinder(e, true, false, Int32(1), dom, K.EMPTY, K.IDSUB)
+    ra = K.rec(e, a)
+    x = K.binderfresh(e, ra, ra, dom)
+    @test K.binderfresh(e, ra, ra, dom) == x
+    @test x != K.binderlocal(e, dom)
+    captured = K.pushenv(e, K.EMPTY, x)
+    b = K.mkbinder(e, true, false, Int32(2), dom, captured, K.IDSUB)
+    rb = K.rec(e, b)
+    @test K.binderfresh(e, ra, rb, dom) != x
+    @test !K.defeq(e, a, b)
+    y = K.etalocal(e, a, b, dom)
+    @test y != x
+    @test y == K.etalocal(e, a, b, dom)
+    @test y != K.etalocal(e, a, y, dom)
+end
+
+@testset "store renewal severs all semantic cache handles" begin
+    e = K.ExportEnv()
+    dom = K.mksort(e, K.ZERO)
+    K.binderlocal(e, dom)
+    @test length(e.tables.locals) > 0
+    K.renewstore!(e)
+    @test e.store.count == 2
+    @test e.store.nargs == 0
+    @test e.store.nenvs == 0
+    @test length(e.tables.locals) == 0
+    @test e.nextscoped == K.SCOPED_INTERVAL
+end
