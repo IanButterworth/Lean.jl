@@ -8,11 +8,24 @@ end
 
 function checkstream(io::IO)
     checked = Ref(0)
+    progress = get(ENV, "LEAN_JL_PROGRESS", "") == "1"
     readexport(io) do env, kind, data
         checkgroup!(env, kind, data)
-        return checked[] += 1
+        checked[] += 1
+        if progress && iszero(checked[] % 10000)
+            checkprogress(env, checked[])
+        end
+        return checked[]
     end
     return checked[]
+end
+
+function checkprogress(e, groups)
+    println(
+        stderr, "groups=", groups, " nodes=", length(e.nodes), " retained=", retained(e),
+        " live_bytes=", livebytes(e.store), " substitutions=", length(e.substs), " peak_bytes=", Sys.maxrss()
+    )
+    return flush(stderr)
 end
 
 """

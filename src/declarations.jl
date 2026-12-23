@@ -39,10 +39,20 @@ function resetvalues!(e::ExportEnv)
     clear!(e.store)
     return nothing
 end
+# At the declaration boundary no caller can still be holding a semantic
+# handle. Drop the old tables, including their high-water allocations, before
+# the next declaration. The GC does not account for anonymous mmap storage.
+@noinline function renewstore!(e::ExportEnv)
+    e.tables = ValueTables()
+    e.store = Store()
+    GC.gc(true)
+    return nothing
+end
+
 function startdeclaration!(e::ExportEnv)
     count = retained(e)
     if count > VALUE_RETENTION || livebytes(e.store) > STORE_BUDGET
-        resetvalues!(e)
+        renewstore!(e)
     elseif count > 4 * INITIAL_WINDOWS.agrees && length(e.tables.agrees.entries) == INITIAL_WINDOWS.agrees
         e.tables = widenwindows(e.tables)
     end

@@ -34,7 +34,7 @@ measure() {
     /usr/bin/time -f '%e\t%U\t%S\t%M' -o "$file.time" \
         sudo taskset -c "$cpu" perf stat --no-big-num -x , -e instructions:u -- \
         /usr/bin/setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --reset-env -- \
-        /usr/bin/env OPENBLAS_NUM_THREADS=1 "$@" "$input" 2>&1 | tee "$file.log"
+        /usr/bin/env OPENBLAS_NUM_THREADS=1 LEAN_JL_PROGRESS=1 "$@" "$input" 2>&1 | tee "$file.log"
     count=$(awk -F, '$3=="instructions:u" && $1~/^[1-9][0-9]*$/ && $5+0>=99.99 {print $1}' "$file.log")
     [[ $count =~ ^[1-9][0-9]+$ ]]
     printf '%s\t%s\t%s\t%s\n' "$name" "$rev" "$count" "$(cat "$file.time")" | tee -a results/counts.tsv

@@ -86,6 +86,6 @@ end
     # Exercise accounting without allocating gigabytes of argument slots.
     st.nargs = K.STORE_BUDGET ÷ sizeof(K.Value) + 1
     K.startdeclaration!(e)
-    @test st.nargs == 0
-    @test K.livebytes(st) == initial
+    @test e.store !== st
+    @test K.livebytes(e.store) == initial
 end
