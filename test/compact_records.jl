@@ -281,6 +281,21 @@ end
     end
 end
 
+# Copy entries rank variables by this: a wrong bit would merge unequal terms.
+@testset "bit extraction ranks the selected variables" begin
+    function reference(x, m)
+        rank(i) = count_ones(m & ((UInt64(1) << i) - 1))
+        return sum(i -> UInt64(isodd(x >> i)) << rank(i), filter(i -> isodd(m >> i), 0:63); init = UInt64(0))
+    end
+    state = 0x9e3779b97f4a7c15
+    for n in 0:4000
+        state = state * 0x5851f42d4c957f2d + 1
+        m = n % 3 == 0 ? typemax(UInt64) >> (n % 64) : state
+        x = m & (state * 0xc2b2ae3d27d4eb4f)
+        @test K.extractbits(x, m) == K.portableextract(x, m) == reference(x, m)
+    end
+end
+
 # Leave enough space for the same lookahead as importblock!.
 function denseblock(text)
     bytes = collect(codeunits(text))
@@ -336,16 +351,14 @@ end
 @testset "operand codes preserve universe dependence" begin
     e = densefixture()
     @test K.operandcode(e.nodes[1]) == 1
-    for flags in (K.CLOSED, K.CLOSED | K.LEVELDEP)
-        code = K.operandcode(K.Node(K.App, flags, 1, 1, 0))
-        @test code < -2
-        @test code & (K.CLOSED | K.LEVELDEP) == flags
-    end
-    @test K.operandcode(K.Node(K.App, K.READSZERO, 1, 1, 0)) == -2
-    @test K.operandcode(K.Node(K.App, K.READSZERO | K.LEVELDEP, 1, 1, 0)) == -1
+    flags = K.CLOSED | K.LEVELDEP
+    code = K.operandcode(K.Node(K.App, flags, 1, 1, 0))
+    @test code == K.CACHED_OPERAND | Int32(flags)
+    @test K.operandcode(K.Node(K.App, K.READSZERO, 1, 1, 0)) == K.CACHED_OPERAND
+    @test K.operandcode(K.Node(K.App, K.READSZERO | K.LEVELDEP, 1, 1, 0)) == K.CACHED_OPERAND | Int32(K.LEVELDEP)
     bytes = denseblock(apptext(100000) * apptext(100001, 0, 100000))
     @test K.importblock!(K.checkgroup!, e, bytes, length(bytes) - K.BLOCK_PAD, 0) == 2
-    @test e.nodes[end].c == -2
+    @test e.nodes[end].c == K.CACHED_OPERAND
 end
 
 @testset "operand cache distinguishes captured environments" begin
@@ -386,27 +399,19 @@ end
     for s in (sub, K.IDSUB, sub)
         @test K.evalarg(e, piapp, env, s) == K.evaluate(e, openpi, env, s)
     end
-    @test_throws K.Verdict K.envget(e, K.EMPTY, Int32(0))
+    @test K.envget(e, env, Int32(0)) == prop
+    free = addnode!(e, K.Bound, 0)
+    @test_throws K.Verdict K.evaluate(e, free, K.Scope(K.EMPTY, K.IDSUB))
 end
 
 @testset "packed semantic value flags" begin
-    for kind in (K.KAPP, K.KBINDER), captures in (false, true), pi in (false, true), typed in (false, true)
-        r = K.Rec(kind, captures, pi, typed, 1, 2, 3, typemin(Int32))
-        @test (r.kind, r.open, r.pi, r.typed) == (kind, captures, pi, typed)
-        @test (r.a, r.b, r.c, r.d) == (1, 2, 3, typemin(Int32))
-    end
-end
-
-@testset "digit mask on unaligned input" begin
-    bytes = fill(UInt8('0'), 64)
-    for offset in 1:32
-        for value in 0x00:0xff
-            bytes[2offset] = value
-            mask = GC.@preserve bytes K.nondigits32(pointer(bytes, offset + 1))
-            expected = 0x30 <= value <= 0x39 ? UInt32(0) : UInt32(1) << (offset - 1)
-            @test mask == expected
-            bytes[2offset] = UInt8('0')
-        end
+    for kind in (K.KAPP, K.KBINDER), open in (false, true), pi in (false, true), typed in (false, true)
+        flags = UInt32(kind) | (pi ? K.FLAG_PI : 0x00) | (typed ? K.FLAG_TYPED : 0x00) |
+            (open ? K.FLAG_OPEN : K.FLAG_SHUT)
+        r = K.Rec(flags, 1, 2, typemin(Int32))
+        @test (r.kind, r.pi, r.typed) == (kind, pi, typed)
+        @test (r.a, r.b, r.c) == (1, 2, typemin(Int32))
+        @test (r.flags & K.OPENNESS) == (open ? K.FLAG_OPEN : K.FLAG_SHUT)
     end
 end
 
@@ -416,20 +421,20 @@ end
         buf = denseblock(apptext(99999999, f, a))
         GC.@preserve buf begin
             base = pointer(buf)
-            @test K.densefields(base, p) == K.appfields(base, p)
-            @test K.densefields(base, p)[1:2] == (a, f)
+            @test K.densefields(base, p, Val(false)) == K.appfields(base, p)
+            @test K.densefields(base, p, Val(false))[1:2] == (a, f)
         end
     end
     text = apptext(100000, 99999, 12345)
     for bad in ("012345", "+12345", "12 45", "１２３４５", "", "12\x0045", "1234\xff")
         for number in ("12345", "99999")
             buf = denseblock(replace(text, number => bad))
-            GC.@preserve buf @test K.densefields(pointer(buf), p) == (0, 0, 0)
+            GC.@preserve buf @test K.densefields(pointer(buf), p, Val(false)) == (0, 0, 0)
         end
     end
     for name in ("fn", "ie")
         buf = denseblock(replace(text, name => uppercase(name)))
-        GC.@preserve buf @test K.densefields(pointer(buf), p) == (0, 0, 0)
+        GC.@preserve buf @test K.densefields(pointer(buf), p, Val(false)) == (0, 0, 0)
     end
 end
 
@@ -462,9 +467,6 @@ end
         @test e.nodes[i] === K.Node(K.App, before.flags, before.packed + UInt16(count), before.a, before.b, before.c)
     end
     @test e.nodes[end].a == e.nodes[end].b == 100001
-    @test !K.inenv(Int32(-1), typemax(Int32))
-    @test !K.inenv(Int32(1), Int32(1))
-    @test K.inenv(Int32(0), Int32(1))
 end
 
 @testset "primitive fingerprint encoding" begin

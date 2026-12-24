@@ -5,17 +5,22 @@
 
 # Steps one declaration may take before the checker declines it.
 const DECLARATION_FUEL = 400_000_000
-const ALPHA_ADAPTIVE_STEPS = 2_000_000
-const ALPHA_PROBE_FUEL = ALPHA_ADAPTIVE_STEPS - 100_000
-# Cached semantic objects retained before the caches are emptied.
-const VALUE_RETENTION = 36_000_000
-# Semantic values can grow independently of their memo tables. Bound their
-# storage as well; leave room for the input and persistent declarations.
-const STORE_BUDGET = 1536 << 20
+# A declaration that takes more steps than this first tries shortcuts that cost cheap ones more than they save.
+const FIRST_STEPS = 2_000_000
+# Probes started with less credit than this use those shortcuts right away.
+const SMALL_CREDIT = FIRST_STEPS - 100_000
+# Bytes of values, environments and arguments kept across declarations.
+const STORE_BUDGET = 6144 << 20
 
-function livebytes(st::Store)
-    return Int(st.count) * (sizeof(Rec) + 4sizeof(Value)) +
-        st.nargs * sizeof(Value) + Int(st.nenvs) * sizeof(EnvRec)
+function livebytes(e::ExportEnv)::Int
+    args = (e.args + sizeof(Value) * e.nargs) - Ptr{Value}(e.argspace.base)
+    return Int(e.count - e.base) * REC_BYTES + Int(e.nenvs - e.base) * ENV_BYTES + args % Int
+end
+function enterexpensive!(e::ExportEnv)::Nothing
+    e.expensive = true
+    e.itehead = e.ite[1]
+    e.fuel = DECLARATION_FUEL - FIRST_STEPS
+    return nothing
 end
 
 # Intern a list of parameters, copying it when it is new.
@@ -25,39 +30,16 @@ function enterparams!(e::ExportEnv, params::Vector{Int32})
     e.paramsid = id
     return nothing
 end
-function retained(e::ExportEnv)::Int
-    t = e.tables
-    return t.spines.count + length(t.envs) + length(t.verdicts) + (e.store.count >> 1)
-end
-# Durable values die together. Clear their caches before recycling handles.
-function resetvalues!(e::ExportEnv)
-    clear!(e.tables)
-    clear!(e.store)
-    e.nextscoped = SCOPED_INTERVAL
-    return nothing
-end
-# At a declaration boundary no semantic handle survives. Drop the reserved
-# mappings as well as their entries; the GC cannot account for mmap pages.
-@noinline function renewstore!(e::ExportEnv)
-    e.tables = ValueTables()
-    e.store = Store()
-    e.nextscoped = SCOPED_INTERVAL
-    GC.gc(true)
-    return nothing
-end
-
+# At a declaration boundary no semantic handle survives.
 function startdeclaration!(e::ExportEnv)
-    count = retained(e)
-    if count > VALUE_RETENTION || livebytes(e.store) > STORE_BUDGET
-        renewstore!(e)
-    elseif e.store.count >= e.nextscoped
-        renewscoped!(e.tables)
-        e.nextscoped = Int(e.store.count) + SCOPED_INTERVAL
-    elseif count > 4 * INITIAL_WINDOWS.agrees && length(e.tables.agrees.entries) == INITIAL_WINDOWS.agrees
-        e.tables = widenwindows(e.tables)
+    addcopies!(e)
+    if livebytes(e) > STORE_BUDGET
+        emptystore!(e)
+    elseif e.count - e.base > WIDENING_COUNT && capacity(e.open) == DURABLE_SIZES.open
+        widencaches!(e)
     end
-    e.fuel = ALPHA_ADAPTIVE_STEPS
-    e.alpha = false
+    e.fuel = FIRST_STEPS
+    e.expensive = false
     e.itehead = 0
     e.probefuel = -1
     e.depth = 0
@@ -84,14 +66,17 @@ function installgroup!(e::ExportEnv, kind, data)
     return kind == "inductive" ? inductive!(e, data) : quotient!(e, data)
 end
 function withscratch(f, e::ExportEnv, args...)
-    tables, store = e.tables, e.store
-    e.tables, e.store = e.scratch, e.scratchstore
+    keepstore!(e.durable, e)
+    usestore!(e, e.scratch)
+    e.scratching = true
     return try
         f(e, args...)
     finally
-        recycle!(e.scratch)
-        clear!(e.scratchstore)
-        e.tables, e.store = tables, store
+        shrinktables!(e, SCRATCH_SIZES)
+        emptystore!(e)
+        keepstore!(e.scratch, e)
+        usestore!(e, e.durable)
+        e.scratching = false
     end
 end
 
@@ -186,19 +171,20 @@ end
 # Successful checks depend on immutable syntax and the exact universe
 # parameter list. The registration, safety and primitive checks still run.
 function validateconstant!(e, kind, ty, body)
-    key = (nodeword(ty, body), UInt32(e.paramsid))
-    h = keyhash(key)
-    tag = kind == "thm" ? UInt32(1) : kind == "def" ? UInt32(2) : UInt32(3)
-    if memoget(e.validated, key, h) == tag
+    tag = kind == "thm" ? Int32(1) : kind == "def" ? Int32(2) : Int32(3)
+    x = OpenSlot(nodeword(ty, body), nodeword(e.paramsid, tag), 0, 1)
+    slot = openslot(e.validated, x.key, x.lo, x.hi)
+    if unsafe_load(slot) === x
         return nothing
     end
+    foreach(id -> rooted(e, id, EMPTY), body == 0 ? (ty,) : (ty, body))
     level = sortof(e, ty, EMPTY, IDSUB, true)
     if kind == "thm" && !ueq(e.universes, level, ZERO)
         reject("theorem type is not a proposition")
     end
     if body != 0
         checkvalue(e, body, ty)
-        memoput!(e.validated, key, h, tag)
+        unsafe_store!(slot, x)
     end
     return nothing
 end
@@ -219,9 +205,7 @@ function checkvaluein(e::ExportEnv, body::Int32, ty::Int32)
         end
         tick!(e)
         dom = evaluate(e, b.a, env, IDSUB)
-        x = binderlocal(e, dom)
-        e.depth += 1
-        env = pushenv(e, env, x)
+        env = pushenv(e, env, openbinder!(e, dom))
         body, ty = b.b, t.b
     end
     actual = infer(e, body, env, IDSUB, true)

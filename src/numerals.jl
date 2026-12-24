@@ -242,10 +242,10 @@ function prerequisite(e::ExportEnv, op)
 end
 # A failed symbolic match must leave neither branch assumptions nor scratch handles behind.
 function certifynative!(e::ExportEnv, id, op)
-    fuel, nomemo, alpha, depth = e.fuel, e.nomemo, e.alpha, e.depth
+    fuel, nomemo, expensive, depth = e.fuel, e.nomemo, e.expensive, e.depth
     stack, exprs = length(e.stack), length(e.exprstack)
     budget = min(fuel - 1, 400_000)
-    e.fuel, e.nomemo, e.alpha = budget, true, true
+    e.fuel, e.nomemo, e.expensive = budget, true, true
     return try
         withscratch(certified, e, id, op)
     catch err
@@ -257,7 +257,7 @@ function certifynative!(e::ExportEnv, id, op)
         truncate!(e.stack, stack)
         truncate!(e.exprstack, exprs)
         e.fuel = fuel - (budget - e.fuel)
-        e.nomemo, e.alpha, e.depth = nomemo, alpha, depth
+        e.nomemo, e.expensive, e.depth = nomemo, expensive, depth
     end
 end
 struct Arithmetic
