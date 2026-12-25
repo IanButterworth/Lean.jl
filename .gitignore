@@ -21,3 +21,7 @@
 *.prof
 *.profdata
 .DS_Store
+
+# Site generator input and output
+/data/
+/_site/

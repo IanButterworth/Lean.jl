@@ -1,0 +1,107 @@
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - site/**
+      - bench/pages-mathlib.sh
+      - .github/actions/mathlib-export/**
+      - .github/workflows/pages.yml
+  # Refresh the Arena standings; daily use also keeps the export in the cache.
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  EXPORT_SHA: 69b9d2463f562f5aef126a74b64629fe55922370edccbbf00540c9c25a46c290
+
+jobs:
+  export:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mathlib-export
+        with:
+          sha256: ${{ env.EXPORT_SHA }}
+
+  measure:
+    needs: export
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Only some hosted VMs expose an instruction counter.
+        vm: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: Mathlib.ndjson
+          key: mathlib-${{ env.EXPORT_SHA }}
+          fail-on-cache-miss: true
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.14.0-rc1'
+      - name: Check complete Mathlib
+        run: bash bench/pages-mathlib.sh "measurement-${{ matrix.vm }}.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: measurement-${{ matrix.vm }}
+          path: measurement-${{ matrix.vm }}.json
+
+  build:
+    needs: measure
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.14.0-rc1'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: measurement-*
+          path: data/measurements
+          merge-multiple: true
+      - name: Fetch merged pull requests and Arena results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh pr list --state merged --limit 10000 --json number,title,url,author > data/pulls.json
+          curl -fsSL --retry 3 https://arena.lean-lang.org/results.json -o data/arena.json
+      - name: Generate the site
+        run: |
+          julia --startup-file=no --project=site -e 'using Pkg; Pkg.instantiate()'
+          julia --startup-file=no --project=site site/build.jl data _site
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v5
+        id: deployment

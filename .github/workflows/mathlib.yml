@@ -23,29 +23,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/cache@v4
-        id: input
+      - uses: actions/checkout@v4
         with:
-          path: Mathlib.ndjson
-          key: mathlib-${{ env.EXPORT_SHA }}
-      - name: Export Arena Mathlib v4.38.0-rc1
-        if: steps.input.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          df -h .
-          sudo apt-get update -qq
-          sudo apt-get install -y elan
-          git clone --depth 1 --branch v4.38.0-rc1 https://github.com/leanprover-community/mathlib4.git "$RUNNER_TEMP/mathlib"
-          cd "$RUNNER_TEMP/mathlib"
-          test "$(git rev-parse HEAD)" = 59eeb892afd065d2c2235b764388c2ea2f47e00b
-          lake exe cache get
-          df -h .
-          ulimit -s 131072
-          lake env leanexport Mathlib > "$GITHUB_WORKSPACE/Mathlib.ndjson"
-      - name: Verify complete export
-        run: |
-          echo "$EXPORT_SHA  Mathlib.ndjson" | sha256sum -c -
-          wc -lc Mathlib.ndjson
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/mathlib-export
+        with:
+          sha256: ${{ env.EXPORT_SHA }}
 
   correctness:
     needs: export

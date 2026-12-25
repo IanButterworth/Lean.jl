@@ -5,7 +5,8 @@ Lean.jl is a Lean kernel checker written in Julia. It checks declarations from
 
 Lean.jl checks Lean 4.38.0-rc1 exports, including the complete Mathlib library.
 See the [Lean Kernel Arena submission](https://github.com/leanprover/lean-kernel-arena/pull/509)
-and the [architecture overview](ARCHITECTURE.md).
+and the [architecture overview](ARCHITECTURE.md). The [project site](https://tani.github.io/Lean.jl/)
+reports the current Mathlib benchmark, Arena standings, and contributors.
 
 ## Quick start
 

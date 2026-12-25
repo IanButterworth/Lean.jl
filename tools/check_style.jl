@@ -369,7 +369,7 @@ function check_repository(root::AbstractString)
     for entry in readdir(root; join = true)
         if isfile(entry) && !islink(entry) && endswith(entry, ".jl")
             push!(files, entry)
-        elseif basename(entry) in ("src", "bin", "bench", "test", "tools")
+        elseif basename(entry) in ("src", "bin", "bench", "site", "test", "tools")
             collect_files!(files, entry)
         end
     end
