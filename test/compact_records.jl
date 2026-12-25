@@ -70,7 +70,7 @@ end
         @test verdict(rewriterow(text, prefix, r"\"type\":\d+" => "\"type\":99999999")) == 1
         @test verdict(rewriterow(text, prefix, r"\"name\":\d+" => "\"name\":99999999")) == 1
         @test verdict(rewriterow(text, prefix, r"\"levelParams\":\[\d+\]" => "\"levelParams\":[99999999]")) == 1
-        @test verdict(rewriterow(text, prefix, r"\"name\":\d+" => "\"name\":0")) == 1
+        @test verdict(rewriterow(text, prefix, r"\"name\":\d+" => "\"name\":0")) == 0
         @test verdict(rewriterow(text, prefix, "\"value\":" => "\"extra\":0,\"value\":")) == 0
         @test verdict(rewriterow(text, prefix, "}}" => "}} ")) == 0
         @test verdict(rewriterow(text, prefix, "\"value\":" => "\"\\u0076alue\":")) == 0
@@ -237,17 +237,19 @@ function falseexport(name; before = false)
     return join([FALSE_EXPORT_ROWS; tail], "\n") * "\n"
 end
 
-@testset "unsafe declarations reject duplicate and anonymous names" begin
-    @test verdict(falseexport(3)) == 2
-    for name in (0, 1, 2), before in (false, true)
+@testset "unsafe declarations reject duplicate names" begin
+    for name in (0, 3), before in (false, true)
+        @test verdict(falseexport(name; before)) == 2
+    end
+    for name in (1, 2), before in (false, true)
         @test verdict(falseexport(name; before)) == 1
     end
 end
 
 # Two declarations of the name `n`, the first with `safety`, the second with `second`.
-function twodefs(safety, second)
+function twodefs(safety, second; anonymous = false)
     x = Export()
-    p, n = name!(x, "P"), name!(x, "n")
+    p, n = name!(x, "P"), anonymous ? 0 : name!(x, "n")
     axiom!(x, p, esort!(x, 0))
     prop = econst!(x, p)
     def!(x, n, prop, prop; safety)
@@ -258,6 +260,25 @@ end
 @testset "duplicate declarations in either safety order" begin
     for first in ("safe", "unsafe", "partial"), second in ("safe", "unsafe", "partial")
         @test verdict(twodefs(first, second)) == 1
+        @test verdict(twodefs(first, second; anonymous = true)) == 1
+    end
+end
+
+# `axiom P : Prop`, `axiom h : P`, `def [anonymous] : P := h` and `theorem t : P := [anonymous]`.
+function anonymousdef()
+    x = Export()
+    p, h, t = (name!(x, s) for s in ("P", "h", "t"))
+    axiom!(x, p, esort!(x, 0))
+    prop = econst!(x, p)
+    axiom!(x, h, prop)
+    def!(x, 0, prop, econst!(x, h))
+    thm!(x, t, prop, econst!(x, 0))
+    return x
+end
+
+@testset "a declaration may have the anonymous name" begin
+    for style in (CANONICAL, REVERSED, SPACED)
+        @test verdict(anonymousdef(); style) == 0
     end
 end
 

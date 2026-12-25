@@ -203,7 +203,7 @@ function inddecl(e::ExportEnv, d::Dict{String, Any})
         decline("unsafe inductive declaration")
     end
     id = name(e, d["name"])
-    if !(id != 1 && !taken(e, id))
+    if taken(e, id)
         reject("duplicate declaration")
     end
     ps = names(e, d["levelParams"])
@@ -366,7 +366,7 @@ function constructorinddecl(e, c, f)
         return inddecl(e, c)
     end
     id = name(e, c["name"])
-    if !(id != 1 && !taken(e, id))
+    if taken(e, id)
         reject("duplicate declaration")
     end
     if !(names(e, c["levelParams"]) == declparams(e, f.decl))
@@ -457,7 +457,7 @@ function recursorinddecl(e, r, f)
         return inddecl(e, r)
     end
     id = name(e, r["name"])
-    if !(id != 1 && !taken(e, id))
+    if taken(e, id)
         reject("duplicate declaration")
     end
     ps = names(e, r["levelParams"])
