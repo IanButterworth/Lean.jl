@@ -7,6 +7,7 @@ on:
     paths:
       - site/**
       - bench/pages-mathlib.sh
+      - test/arena.jl
       - .github/actions/mathlib-export/**
       - .github/workflows/pages.yml
   # Refresh the Arena standings; daily use also keeps the export in the cache.
@@ -60,8 +61,28 @@ jobs:
           name: measurement-${{ matrix.vm }}
           path: measurement-${{ matrix.vm }}.json
 
+  suite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.14.0-rc1'
+      - name: Check the public Arena suite
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://arena.lean-lang.org/lean-arena-tests.tar.gz -o suite.tar.gz
+          mkdir suite
+          tar -xzf suite.tar.gz -C suite
+          julia --startup-file=no --threads=1 --project=. test/arena.jl suite | tee suite.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: suite
+          path: suite.log
+
   build:
-    needs: measure
+    needs: [measure, suite]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -77,6 +98,10 @@ jobs:
           pattern: measurement-*
           path: data/measurements
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: suite
+          path: data
       - name: Fetch merged pull requests and Arena results
         env:
           GH_TOKEN: ${{ github.token }}
