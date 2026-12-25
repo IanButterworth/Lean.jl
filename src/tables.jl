@@ -165,8 +165,8 @@ end
     unsafe_store!(slotptr(e.interned, i), internslot(h, Value(e.count + Int32(1))))
     return newvalue!(e, r, sub)
 end
-# Interned values outnumber the other handles, so their table steps by eight until it reaches the
-# size that holds a whole store of the budgeted size, skipping the rehashes in between, and doubles past that.
+# Interned values outnumber the other handles, so their table steps by eight and then goes straight to a
+# size that a store within the budget leaves sparse: short probes save more than the smaller table would.
 function internedsize(n::Int)::Int
     if n < 1 << 24
         return min(1 << 26, 8n)
