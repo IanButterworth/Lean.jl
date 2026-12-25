@@ -2247,6 +2247,51 @@ end
     @test accessorprojectioncase(true) == 1
 end
 
+# The accessor `fun s => (fun x => x.1) s` applied to a pair of the axioms `a` and `b`.
+function redexprojectioncase(wrong)
+    lines = fixturelines("mutual-tree.ndjson")
+    names = lines[2:end]
+    x = Export(lines)
+    nat, prodname = econst!(x, nameid(names, "Nat")), nameid(names, "Prod")
+    prod = eapp!(x, econst!(x, prodname, [0, 0]), nat, nat)
+    a, b, accessor = (name!(x, "redexTest" * s) for s in ("A", "B", "Accessor"))
+    axiom!(x, a, nat)
+    axiom!(x, b, nat)
+    field = elam!(x, prod, eproj!(x, prodname, ebvar!(x, 0), 0))
+    def!(x, accessor, epi!(x, prod, nat), elam!(x, prod, eapp!(x, field, ebvar!(x, 0))))
+    pair = eapp!(x, econst!(x, nameid(names, "Prod", "mk"), [0, 0]), nat, nat, econst!(x, a), econst!(x, b))
+    pairtheorem!(x, nat, eapp!(x, econst!(x, accessor), pair), econst!(x, wrong ? b : a))
+    return expensiveverdict(x, count(startswith("{\"thm\""), lines))
+end
+
+@testset "accessor projections under a redex" begin
+    @test redexprojectioncase(false) == 0
+    @test redexprojectioncase(true) == 1
+end
+
+# A selected branch over the bound variable whose 40 levels each use the one below twice.
+function sharedbranchcase(wrong)
+    lines = fixturelines("mutual-tree.ndjson")
+    names = lines[2:end]
+    x = Export(lines)
+    nat = econst!(x, nameid(names, "Nat"))
+    h, f = name!(x, "sharedTestH"), name!(x, "sharedTestF")
+    axiom!(x, h, epi!(x, nat, epi!(x, nat, nat)))
+    levels(v) = foldl((d, _) -> eapp!(x, econst!(x, h), d, d), 1:40; init = v)
+    rec = econst!(x, nameid(names, "Nat", "rec"), [lsucc!(x, 0)])
+    step = elam!(x, nat, elam!(x, nat, levels(ebvar!(x, 2))))
+    body = eapp!(x, rec, elam!(x, nat, nat), enat!(x, 0), step, enat!(x, 1))
+    def!(x, f, epi!(x, nat, nat), elam!(x, nat, body))
+    pairtheorem!(x, nat, eapp!(x, econst!(x, f), enat!(x, 3)), levels(enat!(x, wrong ? 4 : 3)))
+    return expensiveverdict(x, count(startswith("{\"thm\""), lines))
+end
+
+@testset "selection keeps the memos of shared and recursive terms" begin
+    @test sharedbranchcase(false) == 0
+    @test sharedbranchcase(true) == 1
+    @test verdict(read(joinpath(@__DIR__, "fixtures", "regression-function-hypothesis.ndjson"), String)) == 0
+end
+
 # Axioms `P : Prop` and `Q : Bool -> Prop`, with `Q` holding at both Booleans; the Boolean type
 # and its constructors are the names `bool`, `btrue` and `bfalse`.
 function itedecls!(x::Export, bool, btrue, bfalse)
