@@ -88,6 +88,30 @@ function defeqcore(e::ExportEnv, t::Value, s::Value)::Bool
     p = typeformer(e, t) ? -1 : proofirrelevant(e, t, s)
     return p >= 0 ? p == 1 : defeqreduced(e, t, s)
 end
+binaryapp(e::ExportEnv, v::Value, head::Value)::Bool =
+    isapp(e, v) && nargs(e, v) == 2 && apphead(e, v) == head
+
+# Compare long left-associated applications from their shared base outwards.
+# Each right argument then gets its own conversion check. Failure only means
+# the caller must fall back to probing or unfolding the original terms.
+function foldcongruent(e::ExportEnv, t::Value, s::Value)::Bool
+    head = apphead(e, t)
+    pairs = Tuple{Value, Value}[]
+    while t != s
+        if !(binaryapp(e, t, head) && binaryapp(e, s, head))
+            return false
+        end
+        tick!(e)
+        push!(pairs, (argument(e, t, 2), argument(e, s, 2)))
+        t, s = argument(e, t, 1), argument(e, s, 1)
+    end
+    for (a, b) in Iterators.reverse(pairs)
+        if !(@defeq(e, a, b))
+            return false
+        end
+    end
+    return true
+end
 # Classify a pair of applications with equal argument counts: 1 equal, 0
 # unequal inductive family applications that cannot reduce, -1 a same-head
 # unfoldable pair that argument congruence may settle, -2 unknown.
@@ -406,7 +430,7 @@ end
     if r == 0 && !e.nomemo
         storeflag!(e.failures, key, true)
     end
-    return r == 1
+    return r == 1 || (r < 0 && foldcongruent(e, t, s))
 end
 # A learned penalty changes the order, not whether congruence is attempted.
 # Bound unfolding so a skipped probe cannot consume the enclosing check's fuel.
