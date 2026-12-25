@@ -73,6 +73,15 @@ function release!(space::Space)
     return nothing
 end
 
+# Tables are probed at random, so with small pages most probes also miss the TLB. This is only a hint.
+const MADV_HUGEPAGE = Cint(14)
+function advisehuge(p::Ptr{UInt8}, bytes::Int)
+    @static if Sys.islinux()
+        ccall(:madvise, Cint, (Ptr{UInt8}, Csize_t, Cint), p, bytes, MADV_HUGEPAGE)
+    end
+    return nothing
+end
+
 # Make at least the first `bytes` usable. Growing by an eighth keeps calls rare and the unused tail short.
 function ensure!(space::Space, bytes::Int)
     if bytes <= space.usable
@@ -86,6 +95,7 @@ function ensure!(space::Space, bytes::Int)
     if !commitrange(space.base + space.usable, target - space.usable)
         decline("out of memory")
     end
+    advisehuge(space.base + space.usable, target - space.usable)
     space.usable = target
     return nothing
 end
