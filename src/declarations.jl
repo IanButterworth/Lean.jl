@@ -9,8 +9,9 @@ const DECLARATION_FUEL = 400_000_000
 const FIRST_STEPS = 2_000_000
 # Probes started with less credit than this use those shortcuts right away.
 const SMALL_CREDIT = FIRST_STEPS - 100_000
-# Bytes of values, environments and arguments kept across declarations.
-const STORE_BUDGET = 6144 << 20
+# Bytes of values, environments and arguments kept across declarations. Mathlib then peaks near 12 GiB,
+# which leaves room on a machine with 16 GB.
+const STORE_BUDGET = 4096 << 20
 
 function livebytes(e::ExportEnv)::Int
     args = (e.args + sizeof(Value) * e.nargs) - Ptr{Value}(e.argspace.base)
