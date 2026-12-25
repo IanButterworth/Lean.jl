@@ -135,8 +135,8 @@ function checkconstant!(e::ExportEnv, kind, data)
 end
 function freshname(e::ExportEnv, data)
     id = name(e, declname(data))
-    if !(id != 1 && !taken(e, id))
-        reject("duplicate or anonymous declaration")
+    if taken(e, id)
+        reject("duplicate declaration")
     end
     return id
 end

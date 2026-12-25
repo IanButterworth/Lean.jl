@@ -167,7 +167,7 @@ function inddecl(e::ExportEnv, d)
         decline("unsafe inductive declaration")
     end
     id = name(e, d["name"])
-    if !(id != 1 && !taken(e, id))
+    if taken(e, id)
         reject("duplicate declaration")
     end
     ps = names(e, d["levelParams"])
