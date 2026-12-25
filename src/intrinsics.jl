@@ -132,7 +132,7 @@ attributes #0 = { alwaysinline }
 elseif isdefined(Base, Symbol("@cpu_supports"))
     @inline function extractbits(x::UInt64, m::UInt64)::UInt64
         if Base.@cpu_supports x86_64 bmi2
-            return ccall("llvm.x86.bmi.pext.64", llvmcall, UInt64, (UInt64, UInt64), x, m)
+            return ccall("llvm.pext.i64", llvmcall, UInt64, (UInt64, UInt64), x, m)
         end
         return portableextract(x, m)
     end
