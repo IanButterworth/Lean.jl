@@ -7,7 +7,7 @@ if !(ARGS in (String[], ["--check"]))
 end
 
 root = dirname(@__DIR__)
-paths = joinpath.(root, ("src", "test", "bench", "bin", "tools"))
+paths = joinpath.(root, ("src", "test", "bench", "bin", "site", "tools"))
 options = isempty(ARGS) ? ["--inplace"] : ["--check", "--diff"]
 status = Runic.main([options..., paths...])
 if status != 0
